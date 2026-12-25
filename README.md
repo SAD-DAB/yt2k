@@ -25,6 +25,16 @@
 
 ---
 
+## Compatibility
+
+| Platform | Tested & Verified | Theoretically Supported (Untested) | Not Supported |
+| :--- | :--- | :--- | :--- |
+| **PS5** | **FW `14.23`** (`ElNino` + `elfldr` `:9021`) | Jailbroken **`1.00`–`14.42`** (74 builds in pinned `crt/kernel.c` @ `dfcd88c5b3`, dynamic `0f 05` scan & dynamic symbols — run `ytm-probe.elf` first) | **`> 14.42`** or unlisted sub-versions (needs newer SDK `crt/` offsets + rebuild) |
+| **Windows PC** | **Windows 11 x64** (`sender.py` live, Chrome/Edge, `yt2k-sender.exe` self-test) | Windows 10 x64 (WASAPI loopback + Chromium browsers) | 32-bit Windows |
+| **Android** | **Redmi Note 14 (HyperOS)** + **YouTube ReVanced** (direct Phone -> PS5) | **Android 10–16** (`minSdk=29`, `targetSdk=35`) for apps allowing `AudioPlaybackCapture` (e.g. typically YouTube / YT Music) | Apps blocking `AudioPlaybackCapture` (often stock **Spotify** -> silence); mobile browsers for live app capture (local files only) |
+
+---
+
 ## How It Works
 
 ```text
