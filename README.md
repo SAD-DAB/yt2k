@@ -51,8 +51,8 @@ PS5 external daemon: ytm-stream.elf
   - **Confirmed working:** **Redmi Note 14 (HyperOS)** streaming **YouTube ReVanced** directly Phone -> PS5 with zero PC needed.
   - *Untested / OS-limited:* Stock YouTube & YT Music are expected to allow `AudioPlaybackCapture` (verify on your device). Stock **Spotify** often blocks `AudioPlaybackCapture` (`ALLOW_CAPTURE_BY_NONE` -> silence); a Shizuku `REMOTE_SUBMIX` upgrade is deferred out of v2.1.
 - **PC Browser Live (`getDisplayMedia`):**
-  - Works cleanly while Chrome stays open or behind another app via **`Alt+Tab`**.
-  - **Known Chrome limit:** Minimizing Chrome to the taskbar on Windows still throttles silent `AudioContext` capture (causing periodic underruns). Use **`Alt+Tab`** instead of minimizing, or run `sender/sender.py` for headless/minimized PC capture.
+  - Works cleanly while Chrome stays open or **windowed with a small strip/corner of the Chrome window visible on screen** (so Windows doesn't mark it fully occluded or minimized).
+  - **Known Chrome limit:** Minimizing Chrome to the taskbar on Windows throttles silent `AudioContext` capture (causing periodic underruns). If `Alt+Tab` alone still throttles, keep Chrome windowed with a tiny slice of the tab visible at the edge of your screen — or run `sender/sender.py` for headless/minimized PC capture.
 - **Other limits:**
   - Extended 2-hour gameplay soak has not been run yet (v1 verified `15m 16s`).
   - Mobile browsers (Android Chrome/Firefox, iOS Safari) do not support `getDisplayMedia()` internal audio capture — use the Android APK for live app capture or the **Local Audio Files** tab for MP3/FLAC/M4A files.
@@ -133,7 +133,7 @@ Output (gitignored): `android/app/build/outputs/apk/debug/app-debug.apk` (also p
 3. Open `https://<PS5_IP>:9248/` (`<PS5_IP>:9248` redirects `301` to `https://`), accept the one-time self-signed certificate warning, enter the setup PIN, and customize it in **Settings**.
 
 ### 2. PC Browser (Zero Install)
-- **PC Live Audio** (Chrome/Edge): click **Share Tab / System Audio** -> check **Also share audio**. Keep Chrome behind other apps with `Alt+Tab` instead of minimizing to the taskbar.
+- **PC Live Audio** (Chrome/Edge): click **Share Tab / System Audio** -> check **Also share audio**. Do not minimize Chrome — if hiding it behind another window still stutters, keep Chrome windowed with a small strip of the window visible at the edge of your screen (or use `sender/sender.py`).
 - **Local Audio Files** (PC & Phone): pick audio file(s) and press Play.
 
 ### 3. Android APK (Direct Phone -> PS5, No PC)
@@ -168,7 +168,7 @@ Control / clean stop: `py -3.12 tools/control_stream.py status|reset|stop|shutdo
 
 ## Troubleshooting
 
-- **Chrome live capture speeds up/cuts when minimized:** Don't minimize Chrome to the taskbar — use `Alt+Tab` or `sender/sender.py`.
+- **Chrome live capture speeds up/cuts when minimized:** Don't minimize Chrome to the taskbar — keep it windowed with a small strip of the tab visible at the edge of your screen (so Windows doesn't treat it as occluded), or use `sender/sender.py`.
 - **`ERR_EMPTY_RESPONSE` on `:9248`:** Older builds rejected plain `http://`. Current builds auto-redirect `http://` -> `https://` (`301`).
 - **Android captures silence:** Verify the target app allows `AudioPlaybackCapture` (test with Android's built-in Screen Recorder -> Internal Audio); on Android 15+, try Developer Options -> **Disable screen share protection**.
 - **Tailscale jitter/drops:** Confirm **direct** peer link (`tailscale ping -c 4 <PS5_IP>`, not `DERP` relay).
