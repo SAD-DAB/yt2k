@@ -16,6 +16,7 @@
   - **Zero-Install Browser Streaming:** PC live tab/system audio via `getDisplayMedia` (`AudioWorklet -> MessageChannel -> Web Worker`, zero Chrome flags) + PC & mobile local audio file player (`<input type="file">`).
   - **Native Android App (`yt2k-android-debug.apk`):** Direct **Phone -> PS5** (no PC required, no root, no Shizuku) using `MediaProjection` + `AudioPlaybackCapture` (`USAGE_MEDIA`).
 - **Windows CLI Sender (`sender/sender.py`):** Scriptable WASAPI loopback sender with auto-reconnect and `192 kHz` 8-ch downmix/resampling.
+- **PC Discord / Voice Call Audio (One-Way, Bonus Use):** Because Windows WASAPI loopback captures all system output, you can also hear Discord or web calls over PS5 games *(use the `Low ~0.6 s` preset + a headset/push-to-talk to avoid echo; PC mic stays on PC; Android phone/VoIP calls are blocked by Android OS policy)*.
 - **Unconditional Takeover (Zero Reconnect Loops):** Any new TCP or WebSocket connection cleanly ends the previous sender (`YTM_STOP_PREEMPTED=0x0002` on TCP / WS close code `4001`) so kicked senders stop cleanly instead of fighting back.
 - **Standalone `pldmgr` Launch:** Auto-creates `/data/ytm-stream/config.json` (`0600`), TLS cert (`0600`), and 512 KB rotating logs (`0600`) — no PC deploy script required.
 - **Secure Defaults + Opt-In Open Mode:** Both Web UI login (`"web_auth": true`) and TCP token auth (`"tcp_auth": true`) are **ON by default**; owners on private networks can opt out per flag.
