@@ -12,7 +12,6 @@ import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
@@ -32,8 +31,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var edtHost: EditText
     private lateinit var edtStreamPort: EditText
     private lateinit var edtWebPort: EditText
-    private lateinit var edtToken: EditText
-    private lateinit var chkTakeover: CheckBox
 
     private val permLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -81,15 +78,11 @@ class MainActivity : AppCompatActivity() {
         edtHost = findViewById(R.id.edtHost)
         edtStreamPort = findViewById(R.id.edtStreamPort)
         edtWebPort = findViewById(R.id.edtWebPort)
-        edtToken = findViewById(R.id.edtToken)
-        chkTakeover = findViewById(R.id.chkTakeover)
 
         val cfg = Prefs.load(this)
         edtHost.setText(cfg.host)
         edtStreamPort.setText(cfg.streamPort.toString())
         edtWebPort.setText(cfg.webPort.toString())
-        edtToken.setText(cfg.tokenHex)
-        chkTakeover.isChecked = cfg.takeover
 
         btnStart.setOnClickListener {
             if (saveAndValidateConfig() != null) {
@@ -132,8 +125,6 @@ class MainActivity : AppCompatActivity() {
                 host = edtHost.text.toString().trim(),
                 streamPort = edtStreamPort.text.toString().toIntOrNull() ?: 9246,
                 webPort = edtWebPort.text.toString().toIntOrNull() ?: 9248,
-                tokenHex = edtToken.text.toString().trim(),
-                takeover = chkTakeover.isChecked,
             ),
         )
     }
@@ -142,7 +133,6 @@ class MainActivity : AppCompatActivity() {
         val host = edtHost.text.toString().trim()
         val sp = edtStreamPort.text.toString().toIntOrNull() ?: 0
         val wp = edtWebPort.text.toString().toIntOrNull() ?: 0
-        val tok = edtToken.text.toString().trim()
         if (host.isEmpty()) {
             Toast.makeText(this, "Enter PS5 IP (LAN or Tailscale)", Toast.LENGTH_SHORT).show()
             return null
@@ -151,11 +141,7 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Ports must be 1..65535", Toast.LENGTH_SHORT).show()
             return null
         }
-        if (tok.isNotEmpty() && YtmProto.hexToBytes(tok) == null) {
-            Toast.makeText(this, "Leave token blank (if TCP auth is off) or enter 64 hex characters", Toast.LENGTH_LONG).show()
-            return null
-        }
-        val cfg = AppConfig(host, sp, wp, tok, chkTakeover.isChecked)
+        val cfg = AppConfig(host, sp, wp)
         Prefs.save(this, cfg)
         return cfg
     }

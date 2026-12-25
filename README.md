@@ -1,8 +1,10 @@
-# yt2k
+<p align="center"><img src="assets/yt2k-icon.png" width="112" alt="yt2k logo"></p>
 
-*(YT 2 Thousand)* — Stream live audio over LAN or Tailscale from **Windows PC** or **Android** straight to a background ELF payload on a jailbroken **PS5**, so music keeps playing while launching and playing games — **zero USB drives, zero extra hardware, zero UI overlays, zero credentials**.
+<h1 align="center">yt2k</h1>
 
-> **Experimental.** Hardware-tested on **PS5 firmware `14.23`** (`ElNino` + `elfldr` port `9021`). Other firmwares are untested — run `ytm-probe.elf` first on any new firmware.
+*(YT 2 Thousand)* — Stream live audio over LAN or Tailscale from **Windows PC** or **Android** straight to a background ELF payload on a jailbroken **PS5**, so music keeps playing while launching and playing games — **zero USB drives, zero extra hardware, zero UI overlays, zero logins, zero keys**.
+
+> **v1.0.0 — Experimental.** Hardware-tested on **PS5 firmware `14.23`** (`ElNino` + `elfldr` port `9021`). Other firmwares are untested — run `ytm-probe.elf` first on any new firmware.
 
 ---
 
@@ -18,8 +20,8 @@
 - **Windows CLI Sender (`sender/sender.py`):** Scriptable WASAPI loopback sender with auto-reconnect and `192 kHz` 8-ch downmix/resampling.
 - **PC Discord / Voice Call Audio (One-Way, Bonus Use):** Because Windows WASAPI loopback captures all system output, you can also hear Discord or web calls over PS5 games *(use the `Low ~0.6 s` preset + a headset/push-to-talk to avoid echo; PC mic stays on PC; Android phone/VoIP calls are blocked by Android OS policy)*.
 - **Unconditional Takeover (Zero Reconnect Loops):** Any new TCP or WebSocket connection cleanly ends the previous sender (`YTM_STOP_PREEMPTED=0x0002` on TCP / WS close code `4001`) so kicked senders stop cleanly instead of fighting back.
+- **Plug-and-Play Zero-Auth Launch:** No PIN, no 64-hex token, no login screen — launch `ytm-stream.elf`, enter your PS5 IP, and stream immediately. *(Any leftover `setup-pin.txt` from earlier builds is automatically deleted on startup.)*
 - **Standalone `pldmgr` Launch:** Auto-creates `/data/ytm-stream/config.json` (`0600`), TLS cert (`0600`), and 512 KB rotating logs (`0600`) — no PC deploy script required.
-- **Secure Defaults + Opt-In Open Mode:** Both Web UI login (`"web_auth": true`) and TCP token auth (`"tcp_auth": true`) are **ON by default**; owners on private networks can opt out per flag.
 - **Clock-Drift Control:** `4000 ms` jitter buffer with proportional Q16 trim clamped to `±1200 ppm` (`±0.12%`) to absorb PC/phone-to-PS5 clock skew without audible pitch warping.
 - **Cross-Platform Builds & CI:** Reproducible GitHub Actions releases publishing `ytm-stream.elf`, `ytm-probe.elf`, `yt2k-android-debug.apk`, `yt2k-sender.exe`, and `SHA256SUMS.txt`.
 - **License:** [GPL-3.0-or-later](LICENSE) (zero AGPL code).
@@ -68,25 +70,24 @@ Download the latest release assets from [Releases](https://github.com/SAD-DAB/yt
 1. *(New firmware recommended)* Send `ytm-probe.elf` first to verify background tone playback over a game (auto-exits in 180 s).
 2. Copy `ytm-stream.elf` into Payload Manager (or send via `tools/deploy_elf.py build/ytm-stream.elf`) and launch it.
 3. First run creates `/data/ytm-stream/` files (`0600`):
-   - `config.json` (random 32-byte `auth_token`, salted SHA-256 hash of setup PIN, `"web_auth": true`, `"tcp_auth": true`)
-   - `setup-pin.txt` (one-time plaintext setup PIN, also shown in a PS5 toast; deleted when you change your PIN)
+   - `config.json` (ports, latency preset, volume, EQ — no PIN or token)
    - `tls-cert.pem` & `tls-key.pem` (self-signed ECDSA P-256 cert)
-4. Open `https://<PS5_IP>:9248/` (`<PS5_IP>:9248` redirects `301` to `https://`), accept the one-time self-signed certificate warning, enter the setup PIN, and set your own PIN in **Settings**.
-   - Grab the 64-hex `auth_token` from `/data/ytm-stream/config.json` via FTP if connecting the Windows tray app, CLI sender, or Android APK (leave blank only if you explicitly set `"tcp_auth": false`).
+   *(Upgrading from an older build? Any leftover `/data/ytm-stream/setup-pin.txt` is automatically deleted on launch.)*
+4. Open `https://<PS5_IP>:9248/` (`<PS5_IP>:9248` redirects `301` to `https://`), accept the one-time self-signed certificate warning, and you land directly on the dashboard.
 
 ### 2. Portable Windows Tray App (`yt2k-sender.exe`)
 1. Download `yt2k-sender.exe` (single portable file — no Python, pip, or DLLs required; unsigned PyInstaller EXEs may trigger a Windows SmartScreen *"More info -> Run anyway"* prompt).
 2. Put it anywhere writable (settings save to `yt2k-sender.json` next to the `.exe`, falling back to `%APPDATA%\yt2k\config.json` if the folder is read-only).
-3. Double-click `yt2k-sender.exe`. On first run, the Settings window opens — enter your **PS5 IP**, keep TCP port `9246` / Web port `9248`, paste your 64-hex **Auth Token** *(or leave blank if `"tcp_auth": false`)*, optionally pick a specific WASAPI output device, and click **Save & Connect**.
+3. Double-click `yt2k-sender.exe`. On first run, the Settings window opens — enter your **PS5 IP**, keep TCP port `9246` / Web port `9248`, optionally pick a specific WASAPI output device, and click **Save & Connect**.
 
 ### 3. Android App (`yt2k-android-debug.apk`, Direct Phone -> PS5)
 1. Install `yt2k-android-debug.apk` (debug-signed; on Xiaomi/HyperOS enable **Install via USB** if installing via `adb install -r`).
 2. **Important for background playback (HyperOS / battery saver):** Open App Info -> Battery saver -> **No restrictions**, and lock `yt2k` in Recents so Android doesn't kill the stream when the screen turns off.
-3. Open `yt2k`, enter your **PS5 IP**, TCP port `9246`, Web port `9248`, and your 64-hex **Auth Token** *(leave blank only if `"tcp_auth": false`)*.
+3. Open `yt2k`, enter your **PS5 IP**, keep TCP port `9246` / Web port `9248`, and tap **Start Streaming**.
 
 ### 4. Windows CLI Sender (Optional Alternative to `.exe`)
 ```powershell
-Copy-Item config.example.json config.local.json   # edit ps5_host + 64-hex auth_token
+Copy-Item config.example.json config.local.json   # edit ps5_host
 py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r sender/requirements.txt
 .venv\Scripts\python.exe tests/host_harness.py
@@ -138,7 +139,7 @@ py -3.12 tools/control_stream.py status|reset|stop|shutdown
 - **PS5 FW `14.23` (`ElNino` + `elfldr`):**
   - `ytm-probe.elf` (440 Hz tone) audible on home screen and over active games, clean auto-exit.
   - v1 `ytm-stream.elf` + Windows `sender.py`: `15m 16s` continuous cross-network Tailscale run (`171,760` grains, `0` underruns/overflows/slips, real `-168 ppm` drift locked cleanly).
-  - v2 `ytm-stream.elf`: standalone `0600` config + ECDSA P-256 cert persistence, `http -> https` `301` redirect, PIN login / `HttpOnly; Secure; SameSite=Strict` cookie / Bearer auth / CSRF `403`, opt-in `"web_auth": false` & `"tcp_auth": false`, DSP/EQ/latency presets, live WSS playback, all 4 unconditional takeover paths (`TCP <-> TCP`, `TCP <-> WS`, `WS <-> WS`, `YTM_STOP_PREEMPTED` + WS `4001`), and clean shutdown without reboot.
+  - `ytm-stream.elf`: standalone `0600` config + ECDSA P-256 cert persistence, `http -> https` `301` redirect, CSRF `403`, zero-auth instant access, 10-band EQ + custom profiles + latency presets, live WSS playback, all 4 unconditional takeover paths (`TCP <-> TCP`, `TCP <-> WS`, `WS <-> WS`, `YTM_STOP_PREEMPTED` + WS `4001`), and clean shutdown without reboot.
 - **Android APK (`dev.yt2k.sender`, `minSdk=29`, `targetSdk=35`):**
   - **Confirmed working:** **Redmi Note 14 (HyperOS)** streaming **YouTube ReVanced** directly Phone -> PS5 with zero PC needed.
   - *Untested / OS-limited:* Stock YouTube & YT Music are expected to allow `AudioPlaybackCapture` (verify on your device). Stock **Spotify** often blocks `AudioPlaybackCapture` (`ALLOW_CAPTURE_BY_NONE` -> silence); a Shizuku `REMOTE_SUBMIX` upgrade is deferred out of scope.
@@ -177,12 +178,13 @@ py -3.12 tools/control_stream.py status|reset|stop|shutdown
 │   ├── requirements.txt
 │   └── requirements-tray.txt
 ├── tests/
-│   ├── host_harness.py                 # Host tests (converter, DSP, drift, auth, host guard)
+│   ├── host_harness.py                 # Host tests (converter, DSP, drift, zero-auth, host guard)
 │   └── mock_ps5_receiver.py            # Local TCP :9246 test sink + optional WAV recording
 └── tools/
     ├── build_ps5.py                    # Cross-platform LLVM 18 build driver (Windows & Linux)
     ├── build_android.py                # Portable JDK 17 / SDK / Gradle Android APK builder
     ├── build_win_exe.py                # PyInstaller single-file yt2k-sender.exe builder
+    ├── generate_icons.py               # 4x supersampled PNG/ICO/Android mipmap icon generator
     ├── deploy_elf.py                   # Generic ELF sender to elfldr (:9021)
     ├── deploy_stream.py                # Patches config.local.json in-memory & deploys
     └── control_stream.py               # status / reset / stop / shutdown CLI
@@ -224,14 +226,13 @@ Output (gitignored): `android/app/build/outputs/apk/debug/app-debug.apk`.
 
 ---
 
-## Security & Threat Model
+## Security & Exposure Notice
 
-- **Defaults are locked ON:** Both `"web_auth": true` (`:9248`) and `"tcp_auth": true` (`:9246`) default to **enabled** on first run.
-- **HTTPS/WSS (`:9248`):** TLS 1.2 (`ECDHE-ECDSA-AES128/256-GCM`), security headers (`nosniff`, `DENY`, `no-referrer`, `no-store`), `Origin`-vs-`Host` CSRF checks on every `POST` and WS upgrade, 5-fail / 30 s login lockout (`429`), `HttpOnly; Secure; SameSite=Strict` cookies, strict frame bounds, zero shell/file/exec endpoints.
-- **Opt-in open modes (`"web_auth": false`, `"tcp_auth": false`):** Only disable in `/data/ytm-stream/config.json` (or Web UI Settings) if you explicitly accept that every device on your LAN or Tailnet gets full playback/volume/settings/shutdown control. CSRF `Origin` checks remain active.
-- **TCP (`:9246`):** Plaintext app-layer protocol — safe only on a trusted home LAN or inside **Tailscale**. **Never port-forward `:9246` or `:9248` to the public internet.**
-- **Android token storage:** Stored in `MODE_PRIVATE` `SharedPreferences` with `android:allowBackup="false"`.
-- **On-PS5 storage:** All `/data/ytm-stream/` daemon files are created `0600`. Never commit `config.local.json`, raw logs, `klog` dumps, IPs, MACs, console IDs, PINs, tokens, keystores, or local usernames/paths.
+> **Open LAN / Tailnet Access (v1.0.0):** By design, `yt2k` `v1.0.0` has **no login, PIN, or shared key** on TCP `:9246` or HTTPS/WSS `:9248`. Every device that can reach those ports on your LAN or Tailnet can take over audio, change volume/EQ/settings, regenerate the TLS cert, or shut down the daemon. **Never port-forward `:9246` or `:9248` to the public internet.**
+
+- **HTTPS/WSS (`:9248`):** TLS 1.2 (`ECDHE-ECDSA-AES128/256-GCM`) is kept because browsers require HTTPS for `getDisplayMedia()` capture. Includes security headers (`nosniff`, `DENY`, `no-referrer`, `no-store`), `Origin`-vs-`Host` CSRF checks on every `POST` and WS upgrade, strict frame bounds, and zero shell/file/exec endpoints.
+- **Internal Worker IPC:** Daemon <-> `ytm_worker.elf` inside `SceShellUI` stays bound to `127.0.0.1` with a per-launch random ephemeral key.
+- **On-PS5 storage:** All `/data/ytm-stream/` daemon files are created `0600`. Android preferences use `MODE_PRIVATE` with `android:allowBackup="false"`. Never commit `config.local.json`, raw logs, `klog` dumps, IPs, MACs, console IDs, keystores, or local usernames/paths.
 
 ---
 

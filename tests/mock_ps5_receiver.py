@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Standalone mock PS5 YTM_PROTO v1 TCP receiver for testing senders (Windows or Android).
 
-Reads auth_token from config.local.json (or --token-env VAR), accepts live audio on
---bind / --port, logs peak/RMS/silence ratio every second, and optionally saves
+Accepts live audio on --bind / --port (zero-auth, ignores trailing 32 reserved
+HELLO bytes), logs peak/RMS/silence ratio every second, and optionally saves
 captured 48 kHz stereo S16LE audio to a WAV file.
 
 Usage:
@@ -12,12 +12,9 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import json
 import math
-import os
 import socket
 import struct
-import sys
 import time
 import wave
 from pathlib import Path
@@ -51,27 +48,14 @@ def pack_frame(mtype: int, flags: int = 0, payload: bytes = b"") -> bytes:
     return struct.pack("<BBHI", MAGIC, mtype, flags, len(payload)) + payload
 
 
-def load_token(args: argparse.Namespace) -> bytes:
-    if args.token_env:
-        hx = os.environ.get(args.token_env, "").strip()
-    else:
-        cfg = json.loads((ROOT / "config.local.json").read_text(encoding="utf-8"))
-        hx = str(cfg.get("auth_token", "")).strip()
-    if len(hx) != 64:
-        raise SystemExit("auth_token must be 64 hex chars")
-    return bytes.fromhex(hx)
-
-
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--bind", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=9246)
     ap.add_argument("--wav", default="")
-    ap.add_argument("--token-env", default="")
     ap.add_argument("--seconds", type=float, default=0.0, help="Stop after N seconds (0=forever)")
     args = ap.parse_args()
 
-    token = load_token(args)
     wav_fh = None
     if args.wav:
         Path(args.wav).parent.mkdir(parents=True, exist_ok=True)
@@ -101,17 +85,13 @@ def main() -> int:
                 if mtype != MSG_HELLO or len(pl) != 44:
                     conn.sendall(pack_frame(MSG_ACK, 0, struct.pack("<HHI", PROTO_VER, 4, 1)))
                     continue
-                ver, ch, sr, fmt, tok = struct.unpack("<HHII32s", pl)
+                ver, ch, sr, fmt, _reserved = struct.unpack("<HHII32s", pl)
                 if ver != 1 or ch != 2 or sr != 48000 or fmt != 1:
                     conn.sendall(pack_frame(MSG_ACK, 0, struct.pack("<HHI", PROTO_VER, 2, 1)))
                     print(f"[mock-ps5] Rejected bad format ver={ver} ch={ch} sr={sr} fmt={fmt}")
                     continue
-                if tok != token:
-                    conn.sendall(pack_frame(MSG_ACK, 0, struct.pack("<HHI", PROTO_VER, 1, 1)))
-                    print("[mock-ps5] Rejected bad token")
-                    continue
                 conn.sendall(pack_frame(MSG_ACK, 0, struct.pack("<HHI", PROTO_VER, 0, 2)))
-                print(f"[mock-ps5] Authenticated (takeover={bool(flags & 1)}). Receiving PCM...")
+                print(f"[mock-ps5] Connected (takeover={bool(flags & 1)}). Receiving PCM...")
 
                 last_report = time.monotonic()
                 win_bytes = 0

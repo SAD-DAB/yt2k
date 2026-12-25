@@ -63,12 +63,11 @@ def main() -> int:
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
     host = str(cfg["ps5_host"]).strip()
     port = int(cfg.get("stream_port", 9246))
-    token = bytes.fromhex(cfg["auth_token"].strip())
 
     with socket.create_connection((host, port), timeout=5) as sock:
         sock.settimeout(7)
-        hello = struct.pack("<HHII32s", 1, 2, 48000, 1, token)
-        send_frame(sock, MSG_HELLO, 0, hello)
+        hello = struct.pack("<HHII32s", 1, 2, 48000, 1, bytes(32))
+        send_frame(sock, MSG_HELLO, 1, hello)
         mtype, _flags, payload = recv_frame(sock)
         if mtype != MSG_ACK or len(payload) != 8:
             print(f"Unexpected reply type={mtype}", file=sys.stderr)

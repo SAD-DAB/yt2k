@@ -1,25 +1,19 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
- * Standalone /data/ytm-stream/config.json & eq-profiles.json persistence
- * plus salted SHA-256 PIN auth. Zero libc++ / zero third-party JSON library.
+ * Standalone /data/ytm-stream/config.json & eq-profiles.json persistence.
+ * Zero auth / zero PIN / zero token — open trusted-LAN / Tailscale design.
  */
 #pragma once
 
 #include "../protocol/ytm_proto.h"
 #include "../dsp/ytm_dsp.h"
 
-#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
-
-extern "C" {
-#include <mbedtls/sha256.h>
-void arc4random_buf(void *buf, std::size_t nbytes);
-}
 
 #define YTM_MAX_EQ_PROFILES 12
 
@@ -38,86 +32,13 @@ struct YtmPersistentConfig {
     std::uint16_t web_port = YTM_DEFAULT_WEB_PORT;
     std::uint32_t target_buffer_ms = YTM_DEFAULT_TARGET_MS;
     std::uint32_t prime_buffer_ms = YTM_DEFAULT_PRIME_MS;
-    std::uint8_t  auth_token[YTM_TOKEN_SIZE]{};
-    std::uint8_t  pin_salt[16]{};
-    std::uint8_t  pin_hash[32]{};
-    char          allowed_sender_ip[64]{};
 
     int   volume_pct = 100;
     int   muted = 0;
     float eq_db[YTM_EQ_BANDS]{};
-    int   web_auth = 1; /* Default ON in public repo; opt-in false disables Web UI login */
-    int   tcp_auth = 1; /* Default ON in public repo; opt-in false disables TCP :9246 token check */
 };
 
 namespace ytm_cfg {
-
-inline void bytes_to_hex(const std::uint8_t *in, std::size_t n, char *out) {
-    static const char hex[] = "0123456789abcdef";
-    for (std::size_t i = 0; i < n; ++i) {
-        out[i * 2u] = hex[(in[i] >> 4) & 0xfu];
-        out[i * 2u + 1u] = hex[in[i] & 0xfu];
-    }
-    out[n * 2u] = '\0';
-}
-
-inline int hex_val(char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
-}
-
-inline bool hex_to_bytes(const char *hex, std::uint8_t *out, std::size_t n) {
-    if (!hex || std::strlen(hex) != n * 2u) return false;
-    for (std::size_t i = 0; i < n; ++i) {
-        int hi = hex_val(hex[i * 2u]);
-        int lo = hex_val(hex[i * 2u + 1u]);
-        if (hi < 0 || lo < 0) return false;
-        out[i] = static_cast<std::uint8_t>((hi << 4) | lo);
-    }
-    return true;
-}
-
-inline bool all_zero(const std::uint8_t *b, std::size_t n) {
-    std::uint8_t acc = 0;
-    for (std::size_t i = 0; i < n; ++i) acc |= b[i];
-    return acc == 0;
-}
-
-inline void hash_pin(const char *pin, const std::uint8_t salt[16], std::uint8_t out[32]) {
-    mbedtls_sha256_context ctx;
-    mbedtls_sha256_init(&ctx);
-    mbedtls_sha256_starts(&ctx, 0);
-    mbedtls_sha256_update(&ctx, salt, 16);
-    if (pin && *pin) {
-        mbedtls_sha256_update(&ctx, reinterpret_cast<const unsigned char *>(pin), std::strlen(pin));
-    }
-    mbedtls_sha256_finish(&ctx, out);
-    mbedtls_sha256_free(&ctx);
-}
-
-inline void set_pin(YtmPersistentConfig &cfg, const char *pin) {
-    arc4random_buf(cfg.pin_salt, sizeof(cfg.pin_salt));
-    hash_pin(pin, cfg.pin_salt, cfg.pin_hash);
-}
-
-inline bool verify_pin(const YtmPersistentConfig &cfg, const char *pin) {
-    if (!pin || !*pin || all_zero(cfg.pin_hash, sizeof(cfg.pin_hash))) return false;
-    std::uint8_t candidate[32];
-    hash_pin(pin, cfg.pin_salt, candidate);
-    return ytm_const_eq(candidate, cfg.pin_hash, sizeof(candidate)) != 0;
-}
-
-inline void generate_setup_pin(char out[9]) {
-    static const char alphabet[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; /* unambiguous */
-    std::uint8_t rnd[8];
-    arc4random_buf(rnd, sizeof(rnd));
-    for (int i = 0; i < 8; ++i) {
-        out[i] = alphabet[rnd[i] & 31u];
-    }
-    out[8] = '\0';
-}
 
 /* Simple flat-JSON key extractors (bounded, safe against malformed input). */
 inline const char *find_json_value(const char *json, const char *key) {
@@ -252,7 +173,6 @@ inline bool load_file(const char *path, YtmPersistentConfig &cfg) {
 
     long lv = 0;
     float fv = 0.0f;
-    char tmp[128];
 
     if (json_get_long(buf, "stream_port", lv) && lv > 0 && lv <= 65535)
         cfg.stream_port = static_cast<std::uint16_t>(lv);
@@ -265,37 +185,22 @@ inline bool load_file(const char *path, YtmPersistentConfig &cfg) {
     if (cfg.prime_buffer_ms > cfg.target_buffer_ms)
         cfg.prime_buffer_ms = cfg.target_buffer_ms;
 
-    if (json_get_str(buf, "auth_token", tmp, sizeof(tmp)))
-        (void)hex_to_bytes(tmp, cfg.auth_token, sizeof(cfg.auth_token));
-    if (json_get_str(buf, "pin_salt", tmp, sizeof(tmp)))
-        (void)hex_to_bytes(tmp, cfg.pin_salt, sizeof(cfg.pin_salt));
-    if (json_get_str(buf, "pin_hash", tmp, sizeof(tmp)))
-        (void)hex_to_bytes(tmp, cfg.pin_hash, sizeof(cfg.pin_hash));
-    if (json_get_str(buf, "allowed_sender_ip", tmp, sizeof(tmp)))
-        std::snprintf(cfg.allowed_sender_ip, sizeof(cfg.allowed_sender_ip), "%s", tmp);
-
     if (json_get_long(buf, "volume_pct", lv) && lv >= 0 && lv <= 150)
         cfg.volume_pct = static_cast<int>(lv);
     (void)json_get_bool(buf, "muted", cfg.muted);
     if (!json_get_float_array(buf, "eq_db", cfg.eq_db, YTM_EQ_BANDS)) {
-        /* Migrate legacy 3-band config (62.5 Hz / 1 kHz / 8 kHz) */
         if (json_get_float(buf, "bass_db", fv)) cfg.eq_db[1] = ytm_dsp_clampf(fv, -12.0f, 12.0f);
         if (json_get_float(buf, "mid_db", fv)) cfg.eq_db[5] = ytm_dsp_clampf(fv, -12.0f, 12.0f);
         if (json_get_float(buf, "treble_db", fv)) cfg.eq_db[8] = ytm_dsp_clampf(fv, -12.0f, 12.0f);
     }
-    (void)json_get_bool(buf, "web_auth", cfg.web_auth);
-    (void)json_get_bool(buf, "tcp_auth", cfg.tcp_auth);
     return true;
 }
 
 inline bool save_file(const char *path, const YtmPersistentConfig &cfg) {
-    char tok_hex[65], salt_hex[33], hash_hex[65], eq_json[128];
-    bytes_to_hex(cfg.auth_token, sizeof(cfg.auth_token), tok_hex);
-    bytes_to_hex(cfg.pin_salt, sizeof(cfg.pin_salt), salt_hex);
-    bytes_to_hex(cfg.pin_hash, sizeof(cfg.pin_hash), hash_hex);
+    char eq_json[128];
     format_eq_json(cfg.eq_db, eq_json, sizeof(eq_json));
 
-    char buf[1280];
+    char buf[768];
     int n = std::snprintf(
         buf, sizeof(buf),
         "{\n"
@@ -303,29 +208,17 @@ inline bool save_file(const char *path, const YtmPersistentConfig &cfg) {
         "  \"web_port\": %u,\n"
         "  \"target_buffer_ms\": %u,\n"
         "  \"prime_buffer_ms\": %u,\n"
-        "  \"auth_token\": \"%s\",\n"
-        "  \"pin_salt\": \"%s\",\n"
-        "  \"pin_hash\": \"%s\",\n"
-        "  \"allowed_sender_ip\": \"%s\",\n"
         "  \"volume_pct\": %d,\n"
         "  \"muted\": %s,\n"
-        "  \"eq_db\": %s,\n"
-        "  \"web_auth\": %s,\n"
-        "  \"tcp_auth\": %s\n"
+        "  \"eq_db\": %s\n"
         "}\n",
         unsigned(cfg.stream_port),
         unsigned(cfg.web_port),
         unsigned(cfg.target_buffer_ms),
         unsigned(cfg.prime_buffer_ms),
-        tok_hex,
-        salt_hex,
-        hash_hex,
-        cfg.allowed_sender_ip,
         cfg.volume_pct,
         cfg.muted ? "true" : "false",
-        eq_json,
-        cfg.web_auth ? "true" : "false",
-        cfg.tcp_auth ? "true" : "false");
+        eq_json);
     if (n <= 0 || static_cast<std::size_t>(n) >= sizeof(buf)) return false;
     return write_atomic_0600(path, buf, static_cast<std::size_t>(n));
 }

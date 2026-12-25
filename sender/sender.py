@@ -225,7 +225,7 @@ class WasapiCapture:
 def run_sender(
     host: str,
     port: int,
-    token: bytes,
+    token: bytes = b"\x00" * 32,
     chunk_frames: int = 1024,
     device_index: int | None = None,
     use_tone: bool = False,
@@ -246,7 +246,7 @@ def run_sender(
     if stop_event is None:
         stop_event = threading.Event()
     if len(token) != 32:
-        raise ValueError("auth_token must be 32 bytes")
+        token = bytes(32)
 
     chunk_bytes = chunk_frames * BYTES_PER_FRAME
     chunk_period = float(chunk_frames) / float(SAMPLE_RATE)
@@ -439,19 +439,11 @@ def main() -> int:
     cfg = json.loads(args.config.read_text(encoding="utf-8"))
     host = (args.host or str(cfg.get("ps5_host", ""))).strip()
     port = int(args.port or cfg.get("stream_port", 9246))
-    token_hex = str(cfg.get("auth_token", "")).strip()
     chunk_frames = int(cfg.get("chunk_frames", 1024))
     dev_idx = args.device if args.device is not None else cfg.get("wasapi_device_index")
 
     if not host or host.startswith("REPLACE_"):
         print("ps5_host not configured in config.local.json", file=sys.stderr)
-        return 2
-    if not token_hex:
-        token = bytes(32)
-    elif len(token_hex) == 64 and not token_hex.startswith("REPLACE_"):
-        token = bytes.fromhex(token_hex)
-    else:
-        print("auth_token must be blank (if tcp_auth=false) or 64 hex chars", file=sys.stderr)
         return 2
 
     stop_event = threading.Event()
@@ -460,7 +452,7 @@ def main() -> int:
     return run_sender(
         host=host,
         port=port,
-        token=token,
+        token=bytes(32),
         chunk_frames=chunk_frames,
         device_index=dev_idx,
         use_tone=args.tone,

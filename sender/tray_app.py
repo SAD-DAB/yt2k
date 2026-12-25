@@ -37,7 +37,6 @@ DEFAULT_CFG = {
     "ps5_host": "",
     "stream_port": 9246,
     "web_port": 9248,
-    "auth_token": "",
     "wasapi_device_index": None,
     "chunk_frames": 1024,
     "auto_connect": True,
@@ -88,14 +87,22 @@ def save_config(path: Path, cfg: dict) -> None:
 
 
 def make_icon(state: str = "idle", size: int = 64) -> Image.Image:
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    base_dir = Path(getattr(sys, "_MEIPASS", APP_DIR.parent))
+    src = base_dir / "assets" / "yt2k-favicon.png"
+    if src.is_file():
+        img = Image.open(src).convert("RGBA")
+        if img.size != (size, size):
+            img = img.resize((size, size), Image.Resampling.LANCZOS)
+    else:
+        img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        d0 = ImageDraw.Draw(img)
+        pad = max(2, size // 16)
+        d0.rounded_rectangle([pad, pad, size - pad, size - pad], radius=size // 4, fill=(11, 14, 20, 255), outline=(6, 182, 212, 255), width=max(2, size // 18))
     d = ImageDraw.Draw(img)
-    pad = max(2, size // 16)
-    d.rounded_rectangle([pad, pad, size - pad, size - pad], radius=size // 4, fill=(11, 14, 20, 255), outline=(6, 182, 212, 255), width=max(2, size // 18))
-    # Stylized speaker/bar glyph
     dot_c = STATE_COLORS.get(state, STATE_COLORS["idle"])
-    cx, cy = size // 2, size // 2
-    r = size // 5
+    r = max(5, int(size * 0.16))
+    cx, cy = size - r - 2, size - r - 2
+    d.ellipse([cx - r - 2, cy - r - 2, cx + r + 2, cy + r + 2], fill=(11, 14, 20, 255))
     d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=dot_c)
     return img
 
@@ -204,21 +211,7 @@ class TrayApp:
             return
         host = str(self.cfg.get("ps5_host", "")).strip()
         port = int(self.cfg.get("stream_port", 9246))
-        tok_hex = str(self.cfg.get("auth_token", "")).strip()
         if not host:
-            self.ui_queue.put("settings")
-            return
-        if not tok_hex:
-            token = bytes(32)
-        elif len(tok_hex) == 64:
-            try:
-                token = bytes.fromhex(tok_hex)
-            except ValueError:
-                self._set_status("error", "Invalid auth_token (need blank or 64 hex)", notify=True)
-                self.ui_queue.put("settings")
-                return
-        else:
-            self._set_status("error", "auth_token must be blank or 64 hex chars", notify=True)
             self.ui_queue.put("settings")
             return
 
@@ -234,7 +227,6 @@ class TrayApp:
                 run_sender(
                     host=host,
                     port=port,
-                    token=token,
                     chunk_frames=chunk_frames,
                     device_index=dev_idx,
                     stop_event=ev_stop,
@@ -295,7 +287,7 @@ class TrayApp:
             pass
 
         pad = {"padx": 14, "pady": 4}
-        tk.Label(win, text="yt2k Portable Sender", fg="#22d3ee", bg="#0b0e14", font=("Segoe UI", 13, "bold")).pack(anchor="w", padx=14, pady=(12, 2))
+        tk.Label(win, text="yt2k Portable Sender v1.0.0", fg="#22d3ee", bg="#0b0e14", font=("Segoe UI", 13, "bold")).pack(anchor="w", padx=14, pady=(12, 2))
         tk.Label(win, text=f"Config: {self.cfg_path}", fg="#64748b", bg="#0b0e14", font=("Segoe UI", 8)).pack(anchor="w", padx=14, pady=(0, 8))
 
         def lbl(txt: str) -> None:
@@ -317,17 +309,6 @@ class TrayApp:
         tk.Label(c2, text="Web UI Port", fg="#cbd5e1", bg="#0b0e14", font=("Segoe UI", 9)).pack(anchor="w")
         v_wport = tk.StringVar(value=str(self.cfg.get("web_port", 9248)))
         tk.Entry(c2, textvariable=v_wport, bg="#131823", fg="#eef2f7", insertbackground="#eef2f7", relief="flat").pack(fill="x", pady=2)
-
-        lbl("TCP Auth Token (leave blank if tcp_auth=false on PS5)")
-        v_tok = tk.StringVar(value=str(self.cfg.get("auth_token", "")))
-        ent_tok = tk.Entry(win, textvariable=v_tok, show="*", bg="#131823", fg="#eef2f7", insertbackground="#eef2f7", relief="flat")
-        ent_tok.pack(fill="x", **pad)
-        v_show = tk.BooleanVar(value=False)
-        tk.Checkbutton(
-            win, text="Show token", variable=v_show,
-            command=lambda: ent_tok.configure(show="" if v_show.get() else "*"),
-            bg="#0b0e14", fg="#94a3b8", selectcolor="#131823", activebackground="#0b0e14", activeforeground="#eef2f7",
-        ).pack(anchor="w", padx=12)
 
         lbl("Audio Capture Device (WASAPI Loopback)")
         devs = list_loopback_devices()
@@ -353,20 +334,16 @@ class TrayApp:
             except ValueError:
                 messagebox.showerror("Invalid Port", "Ports must be 1..65535.", parent=win)
                 return
-            tok = v_tok.get().strip()
-            if tok and (len(tok) != 64 or any(c not in "0123456789abcdefABCDEF" for c in tok)):
-                messagebox.showerror("Invalid Token", "Leave blank (if tcp_auth=false) or enter exactly 64 hex chars.", parent=win)
-                return
             sel_label = v_dev.get()
             sel_dev = next((d[0] for d in devs if d[1] == sel_label), None)
             self.cfg.update({
                 "ps5_host": host,
                 "stream_port": sp,
                 "web_port": wp,
-                "auth_token": tok,
                 "wasapi_device_index": sel_dev,
                 "auto_connect": bool(v_auto.get()),
             })
+            self.cfg.pop("auth_token", None)
             save_config(self.cfg_path, self.cfg)
             win.destroy()
             if connect_now:

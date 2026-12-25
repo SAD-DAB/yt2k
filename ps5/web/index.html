@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark">
+<link rel="icon" type="image/png" href="/icon.png">
 <title>yt2k — PS5 Live Audio</title>
 <style>
 :root{
@@ -16,7 +17,7 @@ html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font:15px/1.
 .wrap{max-width:960px;margin:0 auto;padding:16px 14px 48px}
 header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;flex-wrap:wrap}
 .brand{display:flex;align-items:center;gap:10px}
-.logo{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#06b6d4,#10b981);display:grid;place-items:center;font-weight:800;color:#06131a;font-size:13px;letter-spacing:-.5px}
+.logo{width:36px;height:36px;border-radius:10px;display:block;object-fit:cover}
 h1{font-size:18px;margin:0;font-weight:700}
 .sub{font-size:12px;color:var(--muted)}
 .pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;background:var(--card2);border:1px solid var(--line);font-size:12px;color:var(--muted)}
@@ -77,7 +78,6 @@ input[type=range].eq-v{writing-mode:vertical-lr;direction:rtl;width:28px;height:
 .prof-chip button.del{color:var(--bad);padding:0 9px;border-left:1px solid var(--line)}
 .prof-chip button:hover{background:#222c40}
 .hidden{display:none!important}
-.loginbox{max-width:380px;margin:10vh auto;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:24px}
 dialog{background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:16px;padding:20px;max-width:360px;width:calc(100% - 32px)}
 dialog::backdrop{background:rgba(0,0,0,.65)}
 code{background:#0b1019;border:1px solid var(--line);padding:2px 6px;border-radius:6px;font-size:12px;word-break:break-all}
@@ -86,34 +86,18 @@ label.chk{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:va
 </head>
 <body>
 
-<div id="loginView" class="loginbox hidden">
-  <div class="brand" style="margin-bottom:16px">
-    <div class="logo">yt2k</div>
-    <div><h1>yt2k Console</h1><div class="sub">Enter your PS5 Web UI PIN</div></div>
-  </div>
-  <form id="loginForm">
-    <label for="pinInput" class="sub" style="display:block;margin-bottom:6px">Web UI PIN</label>
-    <input id="pinInput" type="password" autocomplete="current-password" placeholder="8-char setup PIN" required>
-    <div style="margin-top:12px"><button type="submit" class="primary" style="width:100%">Unlock Dashboard</button></div>
-    <p id="loginErr" class="hint" style="color:var(--bad)" aria-live="polite"></p>
-    <p class="hint">First run? Check the PS5 notification toast or <code>/data/ytm-stream/setup-pin.txt</code>.</p>
-  </form>
-</div>
-
-<main id="appView" class="wrap hidden">
+<main id="appView" class="wrap">
   <header>
     <div class="brand">
-      <div class="logo">yt2k</div>
+      <img src="/icon.png" class="logo" alt="yt2k">
       <div>
         <h1>yt2k</h1>
-        <div class="sub" id="hdrSub">PS5 zero-USB live audio bridge</div>
+        <div class="sub" id="hdrSub">PS5 zero-USB live audio bridge · v1.0.0</div>
       </div>
     </div>
     <div class="row">
       <span class="pill"><span id="stDot" class="dot"></span><span id="stText">Connecting…</span></span>
       <span class="pill" id="senderBadge">No sender</span>
-      <button id="logoutBtn" style="min-height:34px;font-size:12px;padding:0 10px">Lock</button>
-      <span id="openPill" class="pill hidden" style="color:var(--warn);border-color:#59441d;background:#2c2210">Auth OFF</span>
     </div>
   </header>
 
@@ -207,7 +191,7 @@ label.chk{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:va
           <span class="sub" id="liveState">Idle</span>
         </div>
         <p class="hint">In Chrome/Edge, pick a tab (or Entire Screen) and check <strong>Also share audio</strong>. New connections automatically end the previous sender.</p>
-        <div class="warnbox"><strong>Chrome minimize note:</strong> Windows/Chrome throttles minimized or fully hidden silent tabs. Keep Chrome <strong>windowed with a small strip visible</strong> at the edge of your screen (or run <code>sender/sender.py</code> for headless PC capture).</div>
+        <div class="warnbox"><strong>Chrome minimize note:</strong> Windows/Chrome throttles minimized or fully hidden silent tabs. Keep Chrome <strong>windowed with a small strip visible</strong> at the edge of your screen (or use <code>yt2k-sender.exe</code> for headless PC capture).</div>
         <div id="mobileLiveWarn" class="warnbox hidden">Mobile browsers (Android Chrome/Firefox, iOS Safari) do not support capturing other apps' audio. Use the <strong>Local Audio Files</strong> tab here, or use the Windows/Android sender.</div>
       </div>
 
@@ -227,25 +211,12 @@ label.chk{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:va
       </div>
     </section>
 
-    <section class="card wide" aria-label="Security and settings">
-      <h2>Settings &amp; Security</h2>
-      <div class="grid" style="gap:12px">
-        <div>
-          <label for="newPin" class="sub" style="display:block;margin-bottom:4px">Change Web UI PIN</label>
-          <div class="row"><input id="newPin" type="password" placeholder="New PIN (min 4 chars)" style="flex:1"><button id="btnSavePin">Save PIN</button></div>
-        </div>
-        <div>
-          <label for="allowIp" class="sub" style="display:block;margin-bottom:4px">Allowed TCP Sender IPv4 (blank = any token-auth)</label>
-          <div class="row"><input id="allowIp" type="text" placeholder="e.g. blank or IPv4" style="flex:1"><button id="btnSaveIp">Save IP</button></div>
-        </div>
-      </div>
-      <div class="chips" style="margin-top:12px">
-        <button id="btnRegenTok">Regenerate TCP Token</button>
+    <section class="card wide" aria-label="Settings">
+      <h2>Settings</h2>
+      <div class="row">
+        <span class="sub">Open access (no login or key required). Keep yt2k on a trusted LAN or Tailnet only — never port-forward ports 9246 or 9248.</span>
         <button id="btnRegenCert">Regenerate TLS Cert</button>
-        <button id="btnDisableAuth" class="danger hidden">Disable Web UI PIN</button>
       </div>
-      <p id="authStateHint" class="hint"></p>
-      <p id="tokOut" class="hint hidden"></p>
     </section>
   </div>
 </main>
@@ -273,7 +244,6 @@ label.chk{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:va
     const opts = body !== undefined ? { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) } : {};
     const res = await fetch(path, opts);
     const data = await res.json().catch(() => ({}));
-    if (res.status === 401 && path !== '/api/login') { showLogin(); throw new Error('login required'); }
     if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
     return data;
   }
@@ -287,8 +257,6 @@ label.chk{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:va
       dlg.showModal();
     });
   }
-  function showLogin() { $('appView').classList.add('hidden'); $('loginView').classList.remove('hidden'); $('pinInput').focus(); }
-  function showApp() { $('loginView').classList.add('hidden'); $('appView').classList.remove('hidden'); }
   function fmtDb(v) { return v <= 0.0001 ? '-inf' : (20 * Math.log10(v)).toFixed(1) + ' dB'; }
   function fmtUp(s) {
     const h = Math.floor(s/3600), m = Math.floor((s%3600)/60), sec = s%60;
@@ -473,54 +441,16 @@ label.chk{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:va
     if (!await confirmAction('Shutdown yt2k daemon?', 'Closes AudioOut and exits the SceShellUI worker cleanly (re-launch from Payload Manager to start again).')) return;
     api('/api/control', {action:'shutdown'}).then(() => toast('Shutting down…')).catch(e => toast(e.message));
   };
-  $('logoutBtn').onclick = () => api('/api/logout', {}).then(showLogin).catch(showLogin);
-  $('btnSavePin').onclick = () => {
-    const p = $('newPin').value.trim();
-    if (p.length < 4) return toast('PIN must be at least 4 characters');
-    api('/api/settings', {new_pin: p}).then(() => { $('newPin').value = ''; toast('PIN updated (other sessions signed out)'); }).catch(e => toast(e.message));
-  };
-  $('btnSaveIp').onclick = () => {
-    api('/api/settings', {allowed_sender_ip: $('allowIp').value.trim()}).then(() => toast('Allowlist saved')).catch(e => toast(e.message));
-  };
-  $('btnRegenTok').onclick = async () => {
-    if (!await confirmAction('Regenerate TCP token?', 'Existing sender.py configs must be updated with the new token.')) return;
-    api('/api/settings', {regen_token: true}).then(d => {
-      const o = $('tokOut'); o.classList.remove('hidden');
-      o.textContent = 'New TCP token (shown once — save to config.local.json): ';
-      const c = document.createElement('code'); c.textContent = d.auth_token || '';
-      o.appendChild(c);
-      toast('TCP token regenerated');
-    }).catch(e => toast(e.message));
-  };
   $('btnRegenCert').onclick = async () => {
     if (!await confirmAction('Regenerate TLS certificate?', 'You will need to accept the new certificate warning on next visit.')) return;
     api('/api/settings', {regen_cert: true}).then(() => toast('New TLS cert saved for future connections')).catch(e => toast(e.message));
-  };
-  $('btnDisableAuth').onclick = async () => {
-    if (!await confirmAction('Disable Web UI PIN?', 'Anyone on your LAN or Tailnet will have full control over yt2k (volume, streams, settings, shutdown).')) return;
-    api('/api/settings', {disable_auth: true}).then(() => toast('Web UI PIN disabled (open access)')).catch(e => toast(e.message));
-  };
-
-  $('loginForm').onsubmit = async e => {
-    e.preventDefault(); $('loginErr').textContent = '';
-    try { await api('/api/login', { pin: $('pinInput').value }); $('pinInput').value = ''; showApp(); pollStatus(); }
-    catch (err) { $('loginErr').textContent = err.message; }
   };
 
   async function pollStatus() {
     clearTimeout(pollTimer);
     try {
       const s = await api('/api/status');
-      if (!s.authed) { profilesLoaded = false; showLogin(); return; }
-      showApp();
       if (!profilesLoaded) loadProfiles();
-      const reqAuth = s.auth_required !== false;
-      $('logoutBtn').classList.toggle('hidden', !reqAuth);
-      $('openPill').classList.toggle('hidden', reqAuth);
-      $('btnDisableAuth').classList.toggle('hidden', !reqAuth);
-      $('authStateHint').textContent = reqAuth
-        ? 'Web UI authentication is ON (PIN required).'
-        : 'Web UI authentication is OFF — open to anyone on your LAN/Tailnet. Set a new PIN above to re-enable.';
       const dot = $('stDot'); dot.className = 'dot ' + (s.w_state === 2 ? 'ok' : s.w_state === 1 ? 'warn' : 'bad');
       $('stText').textContent = s.w_state === 2 ? 'Audio Live' : s.w_state === 1 ? 'Ready (idle)' : 'Worker Error';
       $('senderBadge').textContent = s.sender_active ? s.sender_kind : 'No sender';
@@ -552,7 +482,6 @@ label.chk{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:va
           if (changed) drawEqCurve();
         }
       }
-      if (document.activeElement !== $('allowIp')) $('allowIp').value = s.allowed_sender_ip || '';
       $('mPeakL').style.transform = `scaleX(${Math.min(1, s.peak_l)})`;
       $('mPeakR').style.transform = `scaleX(${Math.min(1, s.peak_r)})`;
       $('mRmsL').style.transform = `scaleX(${Math.min(1, s.rms_l)})`;
@@ -567,7 +496,7 @@ label.chk{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:va
     if (!document.hidden) pollTimer = setTimeout(pollStatus, 250);
   }
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && !$('appView').classList.contains('hidden')) pollStatus();
+    if (!document.hidden) pollStatus();
     else clearTimeout(pollTimer);
   });
 

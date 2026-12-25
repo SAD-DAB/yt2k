@@ -18,15 +18,11 @@
             android:orientation="horizontal"
             android:layout_marginBottom="14dp">
 
-            <TextView
-                android:layout_width="42dp"
-                android:layout_height="42dp"
-                android:background="#06b6d4"
-                android:gravity="center"
-                android:text="yt2k"
-                android:textColor="#06131a"
-                android:textSize="13sp"
-                android:textStyle="bold" />
+            <ImageView
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:contentDescription="yt2k logo"
+                android:src="@mipmap/ic_launcher" />
 
             <LinearLayout
                 android:layout_width="0dp"
@@ -249,31 +245,9 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="TCP Auth Token (optional if PS5 auth disabled)"
+                android:text="Starting a stream automatically ends any previous sender."
                 android:textColor="#8e9bb3"
                 android:textSize="12sp" />
-            <EditText
-                android:id="@+id/edtToken"
-                android:layout_width="match_parent"
-                android:layout_height="46dp"
-                android:background="#0c1018"
-                android:fontFamily="monospace"
-                android:hint="Leave blank if auth OFF, or 64 hex chars"
-                android:inputType="textPassword"
-                android:padding="10dp"
-                android:textColor="#eef2f7"
-                android:textColorHint="#536078"
-                android:textSize="13sp"
-                android:layout_marginBottom="8dp" />
-
-            <CheckBox
-                android:id="@+id/chkTakeover"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:checked="true"
-                android:text="Take over if another sender is connected"
-                android:textColor="#eef2f7"
-                android:textSize="13sp" />
         </LinearLayout>
 
         <!-- HyperOS / Android Tips Card -->
@@ -296,7 +270,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="• Battery: App Info → Battery saver → No restrictions (stops screen-off kills).\n• Lock yt2k in Recents if HyperOS kills it in the background.\n• Android 15+: if capture outputs silence, try Developer Options → Disable screen share protection.\n• AudioPlaybackCapture works on ReVanced / YouTube / YT Music where allowed. Apps opting out (e.g. stock Spotify) emit silence.\n• Use Open Web UI for live Volume, Mute, 3-band EQ, and Latency presets."
+                android:text="• Battery: App Info → Battery saver → No restrictions (stops screen-off kills).\n• Lock yt2k in Recents if HyperOS kills it in the background.\n• Android 15+: if capture outputs silence, try Developer Options → Disable screen share protection.\n• AudioPlaybackCapture works on ReVanced / YouTube / YT Music where allowed. Apps opting out (e.g. stock Spotify) emit silence.\n• Use Open Web UI for live Volume, Mute, 10-band EQ + custom profiles, and Latency presets."
                 android:textColor="#cbd5e1"
                 android:textSize="12sp"
                 android:lineSpacingMultiplier="1.25" />

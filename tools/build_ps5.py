@@ -359,6 +359,11 @@ def emit_web_blob() -> Path:
     out_path = BUILD / "yt2k_web_blob.h"
     emit_blob_header(data, "yt2k_index_html", out_path)
     print(f"  [web] Embedded {html_path.name} ({len(data)} bytes) -> {out_path.name}")
+    icon_path = ROOT / "assets" / "yt2k-favicon.png"
+    idata = icon_path.read_bytes()
+    icon_out = BUILD / "yt2k_icon_blob.h"
+    emit_blob_header(idata, "yt2k_icon_png", icon_out)
+    print(f"  [web] Embedded {icon_path.name} ({len(idata)} bytes) -> {icon_out.name}")
     return out_path
 
 

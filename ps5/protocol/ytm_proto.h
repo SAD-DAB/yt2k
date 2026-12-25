@@ -73,11 +73,11 @@ enum ytm_msg_type {
 #define YTM_PLAY_ENABLE       0x0001u
 
 enum ytm_ack_status {
-    YTM_ACK_OK        = 0,
-    YTM_ACK_BAD_TOKEN = 1,
-    YTM_ACK_BAD_FMT   = 2,
-    YTM_ACK_BUSY      = 3,
-    YTM_ACK_BAD_VER   = 4,
+    YTM_ACK_OK         = 0,
+    YTM_ACK_RESERVED_1 = 1, /* legacy slot kept for wire ABI compatibility */
+    YTM_ACK_BAD_FMT    = 2,
+    YTM_ACK_BUSY       = 3,
+    YTM_ACK_BAD_VER    = 4,
 };
 
 enum ytm_worker_state {
@@ -95,9 +95,9 @@ struct YtmDaemonConfig {
     uint16_t web_port;
     uint32_t target_buffer_ms;
     uint32_t prime_buffer_ms;
-    uint8_t  auth_token[YTM_TOKEN_SIZE];
-    char     allowed_sender_ip[64];
-    char     web_pin[24];
+    uint8_t  reserved_tok[YTM_TOKEN_SIZE];
+    char     reserved_ip[64];
+    char     reserved_pin[24];
 };
 
 /* Patched in-memory by ytm_daemon before injecting ytm_worker.elf into SceShellUI. */

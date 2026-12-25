@@ -7,14 +7,14 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * Exact Kotlin mirror of ps5/protocol/ytm_proto.h (little-endian YTM_PROTO v1).
+ * Exact Kotlin mirror of ps5/protocol/ytm_proto.h (little-endian YTM_PROTO v1, zero-auth).
  */
 object YtmProto {
     const val MAGIC: Byte = 'Y'.code.toByte()
     const val PROTO_VER: Int = 1
     const val HEADER_SIZE: Int = 8
     const val MAX_PAYLOAD: Int = 16384
-    const val TOKEN_SIZE: Int = 32
+    const val RESERVED_SIZE: Int = 32
     const val SAMPLE_RATE: Int = 48000
     const val CHANNELS: Int = 2
     const val FMT_S16LE: Int = 1
@@ -33,11 +33,9 @@ object YtmProto {
 
     const val HELLO_TAKEOVER: Int = 0x0001
     const val PCM_FLAG_SILENCE: Int = 0x0001
-    const val STOP_SHUTDOWN: Int = 0x0001
     const val STOP_PREEMPTED: Int = 0x0002
 
     const val ACK_OK: Int = 0
-    const val ACK_BAD_TOKEN: Int = 1
     const val ACK_BAD_FMT: Int = 2
     const val ACK_BUSY: Int = 3
     const val ACK_BAD_VER: Int = 4
@@ -60,26 +58,13 @@ object YtmProto {
             get() = (((stepQ16.toDouble() / 65536.0) - 1.0) * 1_000_000.0).toLong()
     }
 
-    fun hexToBytes(raw: String): ByteArray? {
-        val s = raw.trim()
-        if (s.length != TOKEN_SIZE * 2) return null
-        val out = ByteArray(TOKEN_SIZE)
-        for (i in 0 until TOKEN_SIZE) {
-            val hi = s[i * 2].digitToIntOrNull(16) ?: return null
-            val lo = s[i * 2 + 1].digitToIntOrNull(16) ?: return null
-            out[i] = ((hi shl 4) or lo).toByte()
-        }
-        return out
-    }
-
-    fun buildHelloPayload(token: ByteArray): ByteArray {
-        require(token.size == TOKEN_SIZE) { "token must be 32 bytes" }
-        val bb = ByteBuffer.allocate(12 + TOKEN_SIZE).order(ByteOrder.LITTLE_ENDIAN)
+    fun buildHelloPayload(): ByteArray {
+        val bb = ByteBuffer.allocate(12 + RESERVED_SIZE).order(ByteOrder.LITTLE_ENDIAN)
         bb.putShort(PROTO_VER.toShort())
         bb.putShort(CHANNELS.toShort())
         bb.putInt(SAMPLE_RATE)
         bb.putInt(FMT_S16LE)
-        bb.put(token)
+        bb.put(ByteArray(RESERVED_SIZE))
         return bb.array()
     }
 
@@ -159,10 +144,6 @@ object YtmProto {
         return true
     }
 
-    /**
-     * Stateful linear resampler for stereo S16LE (used only if a device rejects 48 kHz
-     * and falls back to e.g. 44.1 kHz).
-     */
     class StereoResampler(private val inRate: Int, private val outRate: Int = SAMPLE_RATE) {
         private val ratio = inRate.toDouble() / outRate.toDouble()
         private var phase = 0.0

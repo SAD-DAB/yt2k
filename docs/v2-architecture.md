@@ -1,4 +1,6 @@
-# yt2k v2 Architecture Specification (Locked — v2 Phase 1)
+# yt2k v2 Architecture Specification (Historical — superseded by v1.0.0)
+
+> **v1.0.0 note:** All Web UI PIN, login session, `auth_token`, `web_auth`, `tcp_auth`, and sender IP-allowlist layers below were **removed** in `v1.0.0` for zero-auth plug-and-play access on trusted LAN/Tailnet only. HTTPS/WSS (`mbedtls-3.6.8`), `http -> https` `301` redirect, `Origin`-vs-`Host` CSRF guard, internal `127.0.0.1` `ipc_key`, and 10-band EQ + custom profiles remain active.
 
 ## Objectives
 1. **Payload Manager-style embedded Web UI** hosted directly by `ytm-stream.elf` over **HTTPS/WSS (`:9248`)** using a persistent on-PS5 **self-signed ECDSA P-256 certificate** (zero Chrome insecure-origin flag required).

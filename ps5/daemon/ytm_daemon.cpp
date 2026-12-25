@@ -1,14 +1,14 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
- * External PS5 streaming receiver daemon (ytm-stream.elf, v2 Phase 3).
+ * External PS5 streaming receiver daemon (ytm-stream.elf, yt2k v1.0.0).
  *
  * - Single-threaded poll() event loop owning:
- *     * TCP binary audio/control listener (:9246)
- *     * Embedded HTTPS/WSS Web UI + browser audio ingest (:9248, mbedTLS 3.6.8)
+ *     * TCP binary audio/control listener (:9246, open zero-auth, unconditional takeover)
+ *     * Embedded HTTPS/WSS Web UI + browser audio ingest (:9248, mbedTLS 3.6.8, open zero-auth)
  *     * Loopback IPC to unchanged ytm_worker.elf (~7.9 KB) inside SceShellUI
- *     * 4000 ms jitter buffer, drift controller, float32 DSP (Volume/Mute ramp,
- *       3-band Biquad EQ, soft limiter, Peak/RMS meter), config.json (0600),
- *       and 512 KB rotating log (0600).
+ *     * 4000 ms jitter buffer (+/-1200 ppm drift trim), float32 DSP (Volume/Mute ramp,
+ *       10-band ISO graphic EQ, +/-0.92 soft limiter, Peak/RMS meter), config.json (0600),
+ *       eq-profiles.json (0600), and 512 KB rotating log (0600).
  */
 
 #include "../protocol/ytm_proto.h"
@@ -49,8 +49,6 @@ int sceKernelSetProcessName(const char *name);
 int sceKernelSendNotificationRequest(int device, void *req, std::size_t size, int blocking);
 void arc4random_buf(void *buf, std::size_t nbytes);
 }
-
-#define YTM_SETUP_PIN_FILE "/data/ytm-stream/setup-pin.txt"
 
 extern "C" __attribute__((used, section(".data")))
 volatile struct YtmDaemonConfig g_daemon_cfg = {
@@ -106,10 +104,7 @@ void log_open() {
 
 void log_rotate_if_needed() {
     if (g_log_bytes < YTM_LOG_MAX_BYTES) return;
-    if (g_log) {
-        std::fclose(g_log);
-        g_log = nullptr;
-    }
+    if (g_log) { std::fclose(g_log); g_log = nullptr; }
     (void)unlink(YTM_DAEMON_LOG_PREV);
     (void)rename(YTM_DAEMON_LOG, YTM_DAEMON_LOG_PREV);
     g_log_bytes = 0;
@@ -140,15 +135,6 @@ void notify(const char *fmt, ...) {
     std::vsnprintf(req.message, sizeof(req.message), fmt, ap);
     va_end(ap);
     (void)sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
-}
-
-void write_setup_pin_file(const char *pin) {
-    int fd = open(YTM_SETUP_PIN_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    if (fd < 0) return;
-    (void)write(fd, pin, std::strlen(pin));
-    (void)write(fd, "\n", 1);
-    close(fd);
-    (void)chmod(YTM_SETUP_PIN_FILE, 0600);
 }
 
 struct ProcIdentity {
@@ -313,16 +299,13 @@ struct DaemonState {
     int c_fd = -1;
     int ws_sender_slot = -1;
     char sender_kind[32]{"None"};
-    char sender_ip[40]{};
 
     YtmPersistentConfig pcfg{};
     YtmEqProfileStore eq_profiles{};
-    std::uint8_t ipc_key[YTM_TOKEN_SIZE]{};
-    bool has_allowed_ip = false;
-    std::uint32_t allowed_ip_nbo = 0;
+    std::uint8_t ipc_key[YTM_TOKEN_SIZE]{}; /* invisible 127.0.0.1 worker IPC only */
 
     bool w_authed = false;
-    bool c_authed = false;
+    bool c_ready = false;
     bool w_play_on = false;
     bool shutdown_req = false;
 
@@ -353,7 +336,6 @@ struct DaemonState {
     YtmWebServer web{};
 
     int pending_fd = -1;
-    char pending_ip[40]{};
     std::uint64_t pending_accept_ms = 0;
     ytm_parser pending_parser{};
 
@@ -365,7 +347,6 @@ struct DaemonState {
             close(pending_fd);
             pending_fd = -1;
         }
-        pending_ip[0] = '\0';
         ytm_parser_reset(&pending_parser);
     }
 
@@ -375,19 +356,18 @@ struct DaemonState {
             close(c_fd);
             c_fd = -1;
         }
-        c_authed = false;
+        c_ready = false;
         c_tx.len = 0;
         ytm_parser_reset(&c_parser);
         if (ws_sender_slot < 0) {
             std::snprintf(sender_kind, sizeof(sender_kind), "None");
-            sender_ip[0] = '\0';
             ytm_dsp_reset_state(&dsp);
         }
     }
 
     void drop_any_sender(const char *reason, bool preempted = false) {
         if (c_fd >= 0) {
-            if (preempted && c_authed) {
+            if (preempted && c_ready) {
                 (void)c_tx.queue(c_fd, YTM_MSG_STOP, YTM_STOP_PREEMPTED, nullptr, 0u);
             }
             drop_client(reason);
@@ -398,7 +378,6 @@ struct DaemonState {
             if (preempted) web.close_slot_with_ws_code(s, 4001u, "replaced by new sender");
             else web.close_slot(s);
             std::snprintf(sender_kind, sizeof(sender_kind), "None");
-            sender_ip[0] = '\0';
             ytm_dsp_reset_state(&dsp);
         }
     }
@@ -459,7 +438,7 @@ struct DaemonState {
                 double(pcfg.eq_db[1]), double(pcfg.eq_db[5]), double(pcfg.eq_db[8]),
                 reported_worker_state(), w_grains);
 
-        if (c_authed && c_fd >= 0) {
+        if (c_ready && c_fd >= 0) {
             std::uint8_t p[40];
             ytm_put_u32(p + 0,  q_ms);
             ytm_put_u32(p + 4,  w_queued_frames);
@@ -478,12 +457,8 @@ struct DaemonState {
 
 /* ---- Web Server Callbacks ---- */
 
-void web_fill_status(void *ctx, char *out, std::size_t cap, bool authed) {
+void web_fill_status(void *ctx, char *out, std::size_t cap) {
     auto *d = static_cast<DaemonState *>(ctx);
-    if (!authed) {
-        std::snprintf(out, cap, "{\"authed\":false,\"auth_required\":true}");
-        return;
-    }
     std::uint32_t q_ms = (d->jb.count * 1000u) / YTM_SAMPLE_RATE;
     std::uint64_t up_s = (now_ms() - d->start_ms) / 1000ULL;
     long ppm = static_cast<long>(((static_cast<double>(d->jb.step_q16) / 65536.0) - 1.0) * 1000000.0);
@@ -491,15 +466,13 @@ void web_fill_status(void *ctx, char *out, std::size_t cap, bool authed) {
     ytm_cfg::format_eq_json(d->pcfg.eq_db, eq_json, sizeof(eq_json));
     std::snprintf(
         out, cap,
-        "{\"authed\":true,\"auth_required\":%s,\"tcp_auth_required\":%s,\"uptime_s\":%llu,\"q_ms\":%u,\"target_ms\":%u,\"prime_ms\":%u,"
+        "{\"uptime_s\":%llu,\"q_ms\":%u,\"target_ms\":%u,\"prime_ms\":%u,"
         "\"w_q_frames\":%u,\"underruns\":%u,\"overflows\":%u,\"slipped\":%u,"
         "\"ratio_q16\":%u,\"ppm\":%ld,\"w_state\":%u,\"audio_errs\":%u,"
         "\"sender_active\":%s,\"sender_kind\":\"%s\","
         "\"volume_pct\":%d,\"muted\":%s,\"eq\":%s,"
         "\"peak_l\":%.4f,\"peak_r\":%.4f,\"rms_l\":%.4f,\"rms_r\":%.4f,"
-        "\"stream_port\":%u,\"web_port\":%u,\"allowed_sender_ip\":\"%s\"}",
-        d->pcfg.web_auth ? "true" : "false",
-        d->pcfg.tcp_auth ? "true" : "false",
+        "\"stream_port\":%u,\"web_port\":%u}",
         static_cast<unsigned long long>(up_s), q_ms,
         unsigned(d->pcfg.target_buffer_ms), unsigned(d->pcfg.prime_buffer_ms),
         d->w_queued_frames, d->jb.underruns + d->w_underruns, d->jb.overflows + d->w_overflows,
@@ -509,8 +482,7 @@ void web_fill_status(void *ctx, char *out, std::size_t cap, bool authed) {
         eq_json,
         double(d->last_meter.peak_l), double(d->last_meter.peak_r),
         double(d->last_meter.rms_l), double(d->last_meter.rms_r),
-        unsigned(d->pcfg.stream_port), unsigned(d->pcfg.web_port),
-        d->pcfg.allowed_sender_ip);
+        unsigned(d->pcfg.stream_port), unsigned(d->pcfg.web_port));
 }
 
 bool web_set_audio(void *ctx, int has_vol, int vol, int has_mute, int mute,
@@ -523,9 +495,7 @@ bool web_set_audio(void *ctx, int has_vol, int vol, int has_mute, int mute,
     }
     if (has_mute) d->pcfg.muted = mute ? 1 : 0;
     if (has_eq == 1) {
-        for (int b = 0; b < YTM_EQ_BANDS; ++b) {
-            d->pcfg.eq_db[b] = ytm_dsp_clampf(eq[b], -12.0f, 12.0f);
-        }
+        for (int b = 0; b < YTM_EQ_BANDS; ++b) d->pcfg.eq_db[b] = ytm_dsp_clampf(eq[b], -12.0f, 12.0f);
     } else if (has_eq == 2) {
         if (eq[0] > 0.5f) d->pcfg.eq_db[1] = ytm_dsp_clampf(eq[1], -12.0f, 12.0f);
         if (eq[2] > 0.5f) d->pcfg.eq_db[5] = ytm_dsp_clampf(eq[5], -12.0f, 12.0f);
@@ -631,80 +601,25 @@ bool web_control(void *ctx, const char *action) {
     return false;
 }
 
-bool web_update_settings(void *ctx, const char *new_pin, int has_ip, const char *ip,
-                         bool regen_token, bool regen_cert, int disable_auth,
-                         int has_tcp_auth, int tcp_auth,
-                         char *resp_json, std::size_t resp_cap) {
+bool web_regen_cert(void *ctx, char *resp_json, std::size_t resp_cap) {
     auto *d = static_cast<DaemonState *>(ctx);
-    bool dirty = false;
-    if (disable_auth) {
-        d->pcfg.web_auth = 0;
-        (void)unlink(YTM_SETUP_PIN_FILE);
-        dirty = true;
-        log_msg("WARNING: Web UI authentication DISABLED (open to LAN/Tailnet)");
+    int err = 0;
+    if (!d->tls.generate_and_save(YTM_TLS_CERT_FILE, YTM_TLS_KEY_FILE, &err)) {
+        std::snprintf(resp_json, resp_cap, "{\"error\":\"cert gen failed %d\"}", err);
+        return false;
     }
-    if (has_tcp_auth) {
-        d->pcfg.tcp_auth = tcp_auth ? 1 : 0;
-        dirty = true;
-        log_msg("%s", d->pcfg.tcp_auth
-                          ? "TCP :9246 token authentication ENABLED"
-                          : "WARNING: TCP :9246 token authentication DISABLED (open to LAN/Tailnet)");
-    }
-    if (new_pin && new_pin[0]) {
-        if (std::strlen(new_pin) < 4) {
-            std::snprintf(resp_json, resp_cap, "{\"error\":\"pin too short\"}");
-            return false;
-        }
-        ytm_cfg::set_pin(d->pcfg, new_pin);
-        d->pcfg.web_auth = 1;
-        (void)unlink(YTM_SETUP_PIN_FILE);
-        dirty = true;
-        log_msg("Web UI PIN updated & authentication enabled");
-    }
-    if (has_ip) {
-        if (ip && ip[0]) {
-            in_addr a{};
-            if (inet_pton(AF_INET, ip, &a) != 1) {
-                std::snprintf(resp_json, resp_cap, "{\"error\":\"invalid IPv4\"}");
-                return false;
-            }
-            d->has_allowed_ip = true;
-            d->allowed_ip_nbo = a.s_addr;
-            std::snprintf(d->pcfg.allowed_sender_ip, sizeof(d->pcfg.allowed_sender_ip), "%s", ip);
-        } else {
-            d->has_allowed_ip = false;
-            d->allowed_ip_nbo = 0;
-            d->pcfg.allowed_sender_ip[0] = '\0';
-        }
-        dirty = true;
-    }
-    if (regen_token) {
-        arc4random_buf(d->pcfg.auth_token, YTM_TOKEN_SIZE);
-        dirty = true;
-        char tok_hex[65];
-        ytm_cfg::bytes_to_hex(d->pcfg.auth_token, YTM_TOKEN_SIZE, tok_hex);
-        std::snprintf(resp_json, resp_cap, "{\"ok\":true,\"auth_token\":\"%s\"}", tok_hex);
-    }
-    if (regen_cert) {
-        int err = 0;
-        if (!d->tls.generate_and_save(YTM_TLS_CERT_FILE, YTM_TLS_KEY_FILE, &err)) {
-            std::snprintf(resp_json, resp_cap, "{\"error\":\"cert gen failed %d\"}", err);
-            return false;
-        }
-        log_msg("Regenerated self-signed TLS certificate");
-    }
-    if (dirty) (void)ytm_cfg::save_file(YTM_CONFIG_FILE, d->pcfg);
+    log_msg("Regenerated self-signed TLS certificate");
+    std::snprintf(resp_json, resp_cap, "{\"ok\":true}");
     return true;
 }
 
-bool web_ws_claim(void *ctx, int slot, const char *ip, const char *kind, bool) {
+bool web_ws_claim(void *ctx, int slot, const char *, const char *kind) {
     auto *d = static_cast<DaemonState *>(ctx);
     const bool replaced = d->has_active_sender();
     if (replaced) d->drop_any_sender("replaced by browser sender", true);
     d->ws_sender_slot = slot;
     d->c_last_rx_ms = now_ms();
     std::snprintf(d->sender_kind, sizeof(d->sender_kind), "%s", kind);
-    std::snprintf(d->sender_ip, sizeof(d->sender_ip), "%s", ip ? ip : "");
     ytm_jb_reset(&d->jb);
     ytm_dsp_reset_state(&d->dsp);
     if (d->w_authed) {
@@ -721,7 +636,6 @@ void web_ws_release(void *ctx, int slot) {
         log_msg("WS SENDER disconnected: %s", d->sender_kind);
         d->ws_sender_slot = -1;
         std::snprintf(d->sender_kind, sizeof(d->sender_kind), "None");
-        d->sender_ip[0] = '\0';
         ytm_dsp_reset_state(&d->dsp);
     }
 }
@@ -747,21 +661,6 @@ void web_ws_control(void *ctx, int slot, const char *cmd) {
     }
 }
 
-bool web_auth_required(void *ctx) {
-    return static_cast<DaemonState *>(ctx)->pcfg.web_auth != 0;
-}
-
-bool web_verify_pin(void *ctx, const char *pin) {
-    return ytm_cfg::verify_pin(static_cast<DaemonState *>(ctx)->pcfg, pin);
-}
-
-bool web_verify_bearer(void *ctx, const char *tok_hex) {
-    std::uint8_t cand[YTM_TOKEN_SIZE];
-    if (!ytm_cfg::hex_to_bytes(tok_hex, cand, sizeof(cand))) return false;
-    return ytm_const_eq(cand, static_cast<DaemonState *>(ctx)->pcfg.auth_token, YTM_TOKEN_SIZE) != 0;
-}
-
-void web_on_login(void *) {}
 void web_log(void *, const char *msg) { log_msg("WEB: %s", msg); }
 
 /* ---- Worker & TCP Protocol Handlers ---- */
@@ -776,7 +675,7 @@ int on_worker_frame(void *ctx, std::uint8_t type, std::uint16_t,
         d->w_authed = true;
         std::uint8_t ack[4];
         ytm_put_u32(ack, 0u);
-        log_msg("WORKER authenticated over loopback");
+        log_msg("WORKER ready over loopback");
         return d->w_tx.queue(d->w_fd, YTM_WMSG_ACK, 0u, ack, sizeof(ack)) ? 1 : 0;
     }
     if (type == YTM_WMSG_STATUS && len == 32u) {
@@ -793,7 +692,7 @@ int on_worker_frame(void *ctx, std::uint8_t type, std::uint16_t,
     return 0;
 }
 
-int validate_hello(const DaemonState *d, std::uint8_t type, const std::uint8_t *payload, std::uint32_t len) {
+int validate_hello(std::uint8_t type, const std::uint8_t *payload, std::uint32_t len) {
     if (type != YTM_MSG_HELLO || len != 12u + YTM_TOKEN_SIZE) return YTM_ACK_BAD_VER;
     std::uint16_t ver = ytm_get_u16(payload + 0);
     std::uint16_t ch  = ytm_get_u16(payload + 2);
@@ -801,35 +700,29 @@ int validate_hello(const DaemonState *d, std::uint8_t type, const std::uint8_t *
     std::uint32_t fmt = ytm_get_u32(payload + 8);
     if (ver != YTM_PROTO_VERSION) return YTM_ACK_BAD_VER;
     if (ch != YTM_CHANNELS || sr != YTM_SAMPLE_RATE || fmt != YTM_FMT_S16LE) return YTM_ACK_BAD_FMT;
-    if (d->pcfg.tcp_auth && !ytm_const_eq(payload + 12, d->pcfg.auth_token, YTM_TOKEN_SIZE)) return YTM_ACK_BAD_TOKEN;
-    return YTM_ACK_OK;
+    return YTM_ACK_OK; /* trailing 32 bytes reserved & ignored (zero-auth) */
 }
 
 int on_pending_frame(void *ctx, std::uint8_t type, std::uint16_t,
                      const std::uint8_t *payload, std::uint32_t len) {
     auto *d = static_cast<DaemonState *>(ctx);
-    int st = validate_hello(d, type, payload, len);
+    int st = validate_hello(type, payload, len);
     if (st != YTM_ACK_OK) {
         log_msg("PENDING rejected status=%d", st);
         d->send_ack_to(d->pending_fd, static_cast<std::uint16_t>(st));
         return 0;
     }
-    /* Latest authenticated connection always wins (kills prior sender with PREEMPTED). */
     const bool replaced = d->has_active_sender();
     int promoted = d->pending_fd;
-    char pip[40];
-    std::memcpy(pip, d->pending_ip, sizeof(pip));
     d->pending_fd = -1;
-    d->pending_ip[0] = '\0';
     ytm_parser_reset(&d->pending_parser);
 
     if (replaced) d->drop_any_sender("replaced by new TCP sender", true);
     d->c_fd = promoted;
-    d->c_authed = true;
+    d->c_ready = true;
     d->c_last_rx_ms = now_ms();
     d->c_tx.len = 0;
     std::snprintf(d->sender_kind, sizeof(d->sender_kind), "TCP Sender");
-    std::snprintf(d->sender_ip, sizeof(d->sender_ip), "%s", pip);
     ytm_parser_reset(&d->c_parser);
     ytm_jb_reset(&d->jb);
     ytm_dsp_reset_state(&d->dsp);
@@ -838,7 +731,7 @@ int on_pending_frame(void *ctx, std::uint8_t type, std::uint16_t,
         d->send_worker_play(true);
     }
     d->send_ack_to(d->c_fd, YTM_ACK_OK);
-    log_msg("TCP CLIENT authenticated%s", replaced ? " (takeover)" : "");
+    log_msg("TCP CLIENT connected%s", replaced ? " (takeover)" : "");
     return 2;
 }
 
@@ -895,11 +788,7 @@ void init_effective_config(YtmPersistentConfig &out) {
 
     YtmDaemonConfig p{};
     std::memcpy(&p, const_cast<const YtmDaemonConfig *>(&g_daemon_cfg), sizeof(p));
-    bool patched = (p.magic == YTM_DAEMON_CFG_MAGIC && p.version == 2u &&
-                    p.stream_port != 0u && !ytm_cfg::all_zero(p.auth_token, YTM_TOKEN_SIZE));
-
-    bool need_save = false;
-    char setup_pin[9]{};
+    bool patched = (p.magic == YTM_DAEMON_CFG_MAGIC && p.version == 2u && p.stream_port != 0u);
 
     if (patched) {
         log_msg("Config mode: in-memory patched%s", loaded_disk ? " + merged saved prefs" : "");
@@ -908,44 +797,36 @@ void init_effective_config(YtmPersistentConfig &out) {
         out.target_buffer_ms = p.target_buffer_ms ? p.target_buffer_ms : YTM_DEFAULT_TARGET_MS;
         out.prime_buffer_ms = p.prime_buffer_ms ? p.prime_buffer_ms : YTM_DEFAULT_PRIME_MS;
         if (out.prime_buffer_ms > out.target_buffer_ms) out.prime_buffer_ms = out.target_buffer_ms;
-        std::memcpy(out.auth_token, p.auth_token, YTM_TOKEN_SIZE);
-        std::snprintf(out.allowed_sender_ip, sizeof(out.allowed_sender_ip), "%s", p.allowed_sender_ip);
-        if (p.web_pin[0] != '\0') {
-            ytm_cfg::set_pin(out, p.web_pin);
-            (void)unlink(YTM_SETUP_PIN_FILE);
-            need_save = true;
-        }
-    } else if (loaded_disk && !ytm_cfg::all_zero(out.auth_token, YTM_TOKEN_SIZE)) {
+    } else if (loaded_disk) {
         log_msg("Config mode: standalone %s", YTM_CONFIG_FILE);
     } else {
         log_msg("Config mode: first-run standalone");
-        arc4random_buf(out.auth_token, YTM_TOKEN_SIZE);
         out.stream_port = YTM_DEFAULT_PORT;
         out.web_port = YTM_DEFAULT_WEB_PORT;
         out.target_buffer_ms = YTM_DEFAULT_TARGET_MS;
         out.prime_buffer_ms = YTM_DEFAULT_PRIME_MS;
-        need_save = true;
-    }
-
-    if (out.web_auth && ytm_cfg::all_zero(out.pin_hash, sizeof(out.pin_hash))) {
-        ytm_cfg::generate_setup_pin(setup_pin);
-        ytm_cfg::set_pin(out, setup_pin);
-        need_save = true;
-    }
-    if (need_save) {
         (void)ytm_cfg::save_file(YTM_CONFIG_FILE, out);
     }
-    if (!out.web_auth) {
-        log_msg("WARNING: Web UI authentication is DISABLED (web_auth=false in config.json)");
+    if (loaded_disk) {
+        /* One-time migration: strip legacy auth/PIN/token keys if present. */
+        int cfd = open(YTM_CONFIG_FILE, O_RDONLY);
+        if (cfd >= 0) {
+            char cbuf[2048]{};
+            ssize_t cn = read(cfd, cbuf, sizeof(cbuf) - 1);
+            close(cfd);
+            if (cn > 0) {
+                cbuf[cn] = '\0';
+                if (std::strstr(cbuf, "\"auth_token\"") || std::strstr(cbuf, "\"pin_hash\"") ||
+                    std::strstr(cbuf, "\"pin_salt\"") || std::strstr(cbuf, "\"web_auth\"") ||
+                    std::strstr(cbuf, "\"tcp_auth\"") || std::strstr(cbuf, "\"allowed_sender_ip\"")) {
+                    (void)ytm_cfg::save_file(YTM_CONFIG_FILE, out);
+                    log_msg("Migrated %s (removed legacy auth keys)", YTM_CONFIG_FILE);
+                }
+            }
+        }
     }
-    if (!out.tcp_auth) {
-        log_msg("WARNING: TCP :9246 authentication is DISABLED (tcp_auth=false in config.json)");
-    }
-    if (setup_pin[0] != '\0') {
-        write_setup_pin_file(setup_pin);
-        log_msg("First-run setup PIN generated (written 0600 to setup-pin.txt & shown on PS5 toast)");
-        notify("yt2k Web UI PIN: %s (https port %u)", setup_pin, unsigned(out.web_port));
-    }
+    /* Remove any leftover setup-pin.txt from older builds. */
+    (void)unlink("/data/ytm-stream/setup-pin.txt");
 }
 
 } // namespace
@@ -963,31 +844,19 @@ int main() {
 
     int lock_fd = open(YTM_DAEMON_LOCK, O_CREAT | O_RDWR, 0600);
     if (lock_fd < 0 || flock(lock_fd, LOCK_EX | LOCK_NB) != 0) {
-        notify("yt2k: already running (send shutdown first)");
+        notify("yt2k: already running (stop or shutdown first)");
         if (lock_fd >= 0) close(lock_fd);
         return 1;
     }
 
     log_open();
-    log_msg("================ START yt2k v2.0 ================");
+    log_msg("================ START yt2k v1.0.0 ================");
 
-    /* Heap/BSS storage: DaemonState embeds 4x HTTPS/WS buffers (~350 KB) — never put on main() stack. */
     static DaemonState d{};
     d.start_ms = now_ms();
     init_effective_config(d.pcfg);
     ytm_cfg::load_eq_profiles(YTM_EQ_PROFILES_FILE, d.eq_profiles);
     arc4random_buf(d.ipc_key, YTM_TOKEN_SIZE);
-
-    if (d.pcfg.allowed_sender_ip[0] != '\0') {
-        in_addr a{};
-        if (inet_pton(AF_INET, d.pcfg.allowed_sender_ip, &a) == 1) {
-            d.has_allowed_ip = true;
-            d.allowed_ip_nbo = a.s_addr;
-        } else {
-            log_msg("REFUSED: invalid allowed_sender_ip");
-            close(lock_fd); if (g_log) std::fclose(g_log); return 1;
-        }
-    }
 
     ytm_dsp_init(&d.dsp, static_cast<float>(YTM_SAMPLE_RATE));
     d.apply_dsp_from_cfg();
@@ -996,7 +865,6 @@ int main() {
         close(lock_fd); if (g_log) std::fclose(g_log); return 1;
     }
 
-    /* Load or generate self-signed ECDSA P-256 TLS cert (0600). */
     bool cert_gen = false;
     int tls_err = 0;
     if (!d.tls.load_or_generate(YTM_TLS_CERT_FILE, YTM_TLS_KEY_FILE, &cert_gen, &tls_err)) {
@@ -1125,22 +993,18 @@ int main() {
     wcb.update_eq_profile = web_update_eq_profile;
     wcb.set_latency = web_set_latency;
     wcb.control = web_control;
-    wcb.update_settings = web_update_settings;
+    wcb.regen_cert = web_regen_cert;
     wcb.ws_claim = web_ws_claim;
     wcb.ws_release = web_ws_release;
     wcb.ws_pcm = web_ws_pcm;
     wcb.ws_control = web_ws_control;
-    wcb.auth_required = web_auth_required;
-    wcb.verify_pin = web_verify_pin;
-    wcb.verify_bearer = web_verify_bearer;
-    wcb.on_pin_login_success = web_on_login;
     wcb.log = web_log;
     d.web.init(d.web_listen, &d.tls, wcb);
 
     log_msg("READY TCP=:%u HTTPS/WSS=:%u target=%ums prime=%ums",
             unsigned(d.pcfg.stream_port), unsigned(d.pcfg.web_port),
             unsigned(d.pcfg.target_buffer_ms), unsigned(d.pcfg.prime_buffer_ms));
-    notify("yt2k v2 ready | TCP :%u | HTTPS :%u", unsigned(d.pcfg.stream_port), unsigned(d.pcfg.web_port));
+    notify("yt2k v1.0.0 ready | Web :%u | TCP :%u", unsigned(d.pcfg.web_port), unsigned(d.pcfg.stream_port));
 
     d.last_rate_ms = d.last_stats_ms = d.last_meter_ms = now_ms();
     std::uint8_t pcm_tmp[YTM_WORKER_MAX_CHUNK * YTM_BYTES_PER_FRAME];
@@ -1177,20 +1041,16 @@ int main() {
             sockaddr_in peer{}; socklen_t plen = sizeof(peer);
             int fd = accept(d.ext_listen, reinterpret_cast<sockaddr *>(&peer), &plen);
             if (fd >= 0) {
-                if (d.has_allowed_ip && peer.sin_addr.s_addr != d.allowed_ip_nbo) close(fd);
-                else if (d.pending_fd >= 0) { d.send_ack_to(fd, YTM_ACK_BUSY); close(fd); }
+                if (d.pending_fd >= 0) { d.send_ack_to(fd, YTM_ACK_BUSY); close(fd); }
                 else {
                     prep_socket(fd);
                     d.pending_fd = fd;
                     d.pending_accept_ms = tnow;
-                    inet_ntop(AF_INET, &peer.sin_addr, d.pending_ip, sizeof(d.pending_ip));
                     ytm_parser_reset(&d.pending_parser);
                 }
             }
         }
-        if (pfds[idx_web].revents & POLLIN) {
-            d.web.accept_new(tnow);
-        }
+        if (pfds[idx_web].revents & POLLIN) d.web.accept_new(tnow);
         for (int i = 0; i < YTM_WEB_MAX_CLIENTS; ++i) {
             if (idx_wc[i] >= 0) d.web.drive_slot(i, tnow);
         }
@@ -1250,7 +1110,7 @@ int main() {
         tnow = now_ms();
         if (d.pending_fd >= 0 && tnow > d.pending_accept_ms && tnow - d.pending_accept_ms > 3000ULL)
             d.drop_pending("HELLO timeout");
-        if (d.c_fd >= 0 && d.c_authed && tnow > d.c_last_rx_ms && tnow - d.c_last_rx_ms > 5000ULL)
+        if (d.c_fd >= 0 && d.c_ready && tnow > d.c_last_rx_ms && tnow - d.c_last_rx_ms > 5000ULL)
             d.drop_client("keepalive timeout (>5s)");
         if (!d.has_active_sender() && d.w_play_on && d.jb.count == 0u && !d.jb.primed)
             d.send_worker_play(false);

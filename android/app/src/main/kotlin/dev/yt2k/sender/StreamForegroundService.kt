@@ -124,10 +124,8 @@ class StreamForegroundService : Service() {
             }
             ACTION_START -> {
                 val cfg = Prefs.load(this)
-                val tokenHex = cfg.tokenHex.trim()
-                val token = if (tokenHex.isEmpty()) ByteArray(YtmProto.TOKEN_SIZE) else YtmProto.hexToBytes(tokenHex)
-                if (cfg.host.isBlank() || token == null) {
-                    StreamStateHub.update(StreamUiState(status = "Invalid settings", lastError = "Check PS5 host (leave token blank or enter 64 hex chars)"))
+                if (cfg.host.isBlank()) {
+                    StreamStateHub.update(StreamUiState(status = "Invalid settings", lastError = "Enter your PS5 IP first"))
                     stopSelf()
                     return START_NOT_STICKY
                 }
@@ -154,7 +152,7 @@ class StreamForegroundService : Service() {
                 }
                 mp.registerCallback(projectionCallback, mainHandler)
                 projection = mp
-                startStreaming(cfg, token, mp)
+                startStreaming(cfg, mp)
             }
         }
         return START_NOT_STICKY
@@ -219,7 +217,7 @@ class StreamForegroundService : Service() {
         nm.notify(NOTIF_ID, buildNotification(text))
     }
 
-    private fun startStreaming(cfg: AppConfig, token: ByteArray, mp: MediaProjection) {
+    private fun startStreaming(cfg: AppConfig, mp: MediaProjection) {
         stopFlag.set(false)
         resetPending.set(false)
         pcmQueue.clear()
@@ -236,7 +234,7 @@ class StreamForegroundService : Service() {
             priority = Thread.MAX_PRIORITY - 1
             start()
         }
-        netThread = Thread({ runNetwork(cfg, token) }, "yt2k-net").apply { start() }
+        netThread = Thread({ runNetwork(cfg) }, "yt2k-net").apply { start() }
     }
 
     @SuppressLint("MissingPermission")
@@ -339,7 +337,7 @@ class StreamForegroundService : Service() {
         }
     }
 
-    private fun runNetwork(cfg: AppConfig, token: ByteArray) {
+    private fun runNetwork(cfg: AppConfig) {
         var backoffMs = 500L
         var attempt = 0
         while (!stopFlag.get()) {
@@ -364,8 +362,8 @@ class StreamForegroundService : Service() {
                 val out = BufferedOutputStream(s.getOutputStream(), 16384)
                 val inp = BufferedInputStream(s.getInputStream(), 4096)
 
-                val flags = if (cfg.takeover) YtmProto.HELLO_TAKEOVER else 0
-                out.write(YtmProto.packFrame(YtmProto.MSG_HELLO, flags, YtmProto.buildHelloPayload(token)))
+                val flags = YtmProto.HELLO_TAKEOVER
+                out.write(YtmProto.packFrame(YtmProto.MSG_HELLO, flags, YtmProto.buildHelloPayload()))
                 out.flush()
 
                 val ackFrame = YtmProto.readFrame(inp)
@@ -375,13 +373,12 @@ class StreamForegroundService : Service() {
                 val ack = YtmProto.parseAck(ackFrame.payload)
                 if (ack.status != YtmProto.ACK_OK) {
                     val msg = when (ack.status) {
-                        YtmProto.ACK_BAD_TOKEN -> "Rejected: bad auth token"
                         YtmProto.ACK_BAD_FMT -> "Rejected: bad audio format"
                         YtmProto.ACK_BUSY -> "Busy: another sender active (enable Takeover)"
                         YtmProto.ACK_BAD_VER -> "Rejected: protocol version mismatch"
                         else -> "Rejected: ACK status=${ack.status}"
                     }
-                    if (ack.status == YtmProto.ACK_BAD_TOKEN || ack.status == YtmProto.ACK_BAD_FMT || ack.status == YtmProto.ACK_BAD_VER) {
+                    if (ack.status == YtmProto.ACK_BAD_FMT || ack.status == YtmProto.ACK_BAD_VER) {
                         mainHandler.post { shutdownStream(msg, msg) }
                         return
                     }

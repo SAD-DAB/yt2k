@@ -1,4 +1,6 @@
-# yt2k Android Sender Architecture Specification (Locked — v2.1 Phase 6)
+# yt2k Android Sender Architecture Specification (Historical — superseded by v1.0.0)
+
+> **v1.0.0 note:** The `auth_token` field and `ACK_BAD_TOKEN` handling were **removed** in `v1.0.0` (the 44-byte `HELLO` wire format sends 32 zeroed reserved bytes ignored by the daemon). Launcher mipmap icons (`ic_launcher.png`) and header logo were added.
 
 ## Goal
 Standalone native Android app (**`yt2k`**) that captures live internal audio playback on Android 10+ (targeting **YouTube ReVanced**, **YouTube**, and **YouTube Music**) and streams it **directly Phone -> PS5** over Wi-Fi or Tailscale to `ytm-stream.elf` (**TCP `:9246`**, `YTM_PROTO` v1) — **no PC required, no root, no Shizuku**.

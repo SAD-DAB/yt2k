@@ -20,6 +20,9 @@ ICO_PATH = BUILD / "yt2k.ico"
 
 
 def generate_ico() -> Path:
+    src_ico = ROOT / "assets" / "yt2k.ico"
+    if src_ico.is_file():
+        return src_ico
     BUILD.mkdir(parents=True, exist_ok=True)
     base = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
     d = ImageDraw.Draw(base)
@@ -48,6 +51,7 @@ def main() -> int:
         "--hidden-import", "pyaudiowpatch",
         "--hidden-import", "audio_convert",
         "--hidden-import", "sender",
+        "--add-data", f"{ROOT / 'assets' / 'yt2k-favicon.png'};assets",
         str(ROOT / "sender" / "tray_app.py"),
     ]
     print("Running:", " ".join(cmd))

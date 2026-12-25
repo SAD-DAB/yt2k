@@ -9,7 +9,6 @@ Run:
 from __future__ import annotations
 
 import math
-import secrets
 import socket
 import struct
 import sys
@@ -124,8 +123,7 @@ class MockJitterBuffer:
 
 
 class MockReceiverServer:
-    def __init__(self, token: bytes):
-        self.token = token
+    def __init__(self):
         self.srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.srv.bind(("127.0.0.1", 0))
@@ -182,7 +180,7 @@ class MockReceiverServer:
                         with self.lock:
                             self.rejected += 1
                         return
-                    ver, ch, sr, fmt, tok = struct.unpack("<HHII32s", payload)
+                    ver, ch, sr, fmt, _reserved = struct.unpack("<HHII32s", payload)
                     if ver != PROTO_VER:
                         conn.sendall(pack_frame(MSG_ACK, 0, struct.pack("<HHI", PROTO_VER, 4, 1)))
                         with self.lock:
@@ -190,11 +188,6 @@ class MockReceiverServer:
                         return
                     if ch != CHANNELS or sr != SAMPLE_RATE or fmt != FMT_S16LE:
                         conn.sendall(pack_frame(MSG_ACK, 0, struct.pack("<HHI", PROTO_VER, 2, 1)))
-                        with self.lock:
-                            self.rejected += 1
-                        return
-                    if tok != self.token:
-                        conn.sendall(pack_frame(MSG_ACK, 0, struct.pack("<HHI", PROTO_VER, 1, 1)))
                         with self.lock:
                             self.rejected += 1
                         return
@@ -336,19 +329,13 @@ def test_clock_drift_2h() -> None:
         print(f"[PASS] 2h clock drift ({ppm:+d} ppm): buffer held [{min_ms:.1f}, {max_ms:.1f}] ms, und=0 ovf=0")
 
 
-def test_protocol_and_security(token: bytes) -> None:
-    srv = MockReceiverServer(token)
+def test_protocol_and_security() -> None:
+    srv = MockReceiverServer()
     srv.start()
     try:
-        # Bad token
-        with socket.create_connection(("127.0.0.1", srv.port), timeout=2) as s:
-            s.sendall(pack_frame(MSG_HELLO, 0, struct.pack("<HHII32s", 1, 2, 48000, 1, b"\xaa" * 32)))
-            mt, _, pl = recv_frame(s)
-            assert mt == MSG_ACK and struct.unpack("<HHI", pl)[1] == 1
-
         # Bad format (44100 Hz)
         with socket.create_connection(("127.0.0.1", srv.port), timeout=2) as s:
-            s.sendall(pack_frame(MSG_HELLO, 0, struct.pack("<HHII32s", 1, 2, 44100, 1, token)))
+            s.sendall(pack_frame(MSG_HELLO, 0, struct.pack("<HHII32s", 1, 2, 44100, 1, bytes(32))))
             mt, _, pl = recv_frame(s)
             assert mt == MSG_ACK and struct.unpack("<HHI", pl)[1] == 2
 
@@ -357,11 +344,11 @@ def test_protocol_and_security(token: bytes) -> None:
             s.sendall(b"X\x01\x00\x00\x00\x00\x00\x00")
             time.sleep(0.1)
 
-        # Valid session + busy rejection + bit-exact PCM + RESET + STOP(0)
+        # Valid session (arbitrary 32 reserved bytes ignored) + busy rejection + bit-exact PCM + RESET + STOP(0)
         tone = ToneSource()
         sent_pcm = tone.next_chunk(4096)
         with socket.create_connection(("127.0.0.1", srv.port), timeout=2) as s:
-            s.sendall(pack_frame(MSG_HELLO, 0, struct.pack("<HHII32s", 1, 2, 48000, 1, token)))
+            s.sendall(pack_frame(MSG_HELLO, 0, struct.pack("<HHII32s", 1, 2, 48000, 1, b"\xaa" * 32)))
             mt, _, pl = recv_frame(s)
             assert mt == MSG_ACK and struct.unpack("<HHI", pl)[1] == 0
 
@@ -383,26 +370,25 @@ def test_protocol_and_security(token: bytes) -> None:
             s.sendall(pack_frame(MSG_STOP, 0))
             time.sleep(0.15)
 
-        assert srv.rejected == 2 and srv.bad_frames >= 1
+        assert srv.rejected == 1 and srv.bad_frames >= 1
         assert srv.resets == 5 and srv.stops == 1
         assert bytes(srv.expected_pcm[:len(sent_pcm)]) == sent_pcm
         assert bytes(srv.expected_pcm[len(sent_pcm):len(sent_pcm) + 4096]) == bytes(4096)
 
         # Full shutdown STOP(1)
         with socket.create_connection(("127.0.0.1", srv.port), timeout=2) as s:
-            s.sendall(pack_frame(MSG_HELLO, 0, struct.pack("<HHII32s", 1, 2, 48000, 1, token)))
+            s.sendall(pack_frame(MSG_HELLO, 0, struct.pack("<HHII32s", 1, 2, 48000, 1, bytes(32))))
             recv_frame(s)
             s.sendall(pack_frame(MSG_STOP, 1))
             time.sleep(0.15)
         assert srv.shutdowns == 1
-        print("[PASS] Protocol auth/format/busy/bad-magic/PCM-exact/RESET/STOP(0)/STOP(1)")
+        print("[PASS] Protocol zero-auth/format/busy/bad-magic/PCM-exact/RESET/STOP(0)/STOP(1)")
     finally:
         srv.close()
 
 
 def test_sender_reconnect_and_pause() -> None:
-    token = secrets.token_bytes(32)
-    srv = MockReceiverServer(token)
+    srv = MockReceiverServer()
     srv.start()
     stop_ev = threading.Event()
     stats_seen = []
@@ -411,7 +397,6 @@ def test_sender_reconnect_and_pause() -> None:
         kwargs={
             "host": "127.0.0.1",
             "port": srv.port,
-            "token": token,
             "use_tone": True,
             "stop_event": stop_ev,
             "on_stats": stats_seen.append,
@@ -490,8 +475,8 @@ def test_dsp_math_mirror() -> None:
     print(f"[PASS] DSP RBJ biquad (+6dB@25Hz={g_low:.2f}dB, @10kHz={g_high:.2f}dB) & soft-limiter anti-wrap")
 
 
-def test_web_host_sanitize_and_auth_policy() -> None:
-    """Mirror sanitize_host() in ps5/web/ytm_web.h and web_auth default/toggle."""
+def test_web_host_sanitize_and_zero_auth_policy() -> None:
+    """Mirror sanitize_host() in ps5/web/ytm_web.h and verify v1.0.0 zero-auth contract."""
     allowed = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.:-")
 
     def sanitize_host(raw: str, cap: int = 128) -> bool:
@@ -505,12 +490,13 @@ def test_web_host_sanitize_and_auth_policy() -> None:
     for bad in ("", "evil@host:9248", "host/path", "host\r\nX-Inject: 1", "host name", "a" * 128):
         assert not sanitize_host(bad), f"Expected reject for {bad!r}"
 
-    # Verify C source keeps web_auth default enabled (= 1) and enforces Origin before auth
+    # Verify C sources removed auth/PIN/token while keeping CSRF Origin guard, TLS redirect, EQ & icon
     cfg_h = (ROOT / "ps5" / "daemon" / "ytm_config.h").read_text(encoding="utf-8")
     web_h = (ROOT / "ps5" / "web" / "ytm_web.h").read_text(encoding="utf-8")
-    assert "int   web_auth = 1;" in cfg_h, "Public repo default must keep web_auth=1"
+    for gone in ("auth_token", "web_auth", "pin_hash", "tcp_auth"):
+        assert gone not in cfg_h, f"{gone} should be removed from ytm_config.h"
     assert "if (!origin_ok(hdrs))" in web_h and "MSG_PEEK" in web_h
-    assert "YTM_EQ_BANDS" in cfg_h and "/api/eq-profiles" in web_h
+    assert "/icon.png" in web_h and "YTM_EQ_BANDS" in cfg_h and "/api/eq-profiles" in web_h
 
     # Mirror sanitize_profile_name() in ps5/daemon/ytm_config.h
     ok_chars = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 _-+().")
@@ -520,17 +506,16 @@ def test_web_host_sanitize_and_auth_policy() -> None:
     assert sanitize_profile("Late Night (Bass+)")
     for bad in ("", "   ", "a" * 25, 'bad"name', "a\\b", "<script>"):
         assert not sanitize_profile(bad), f"Expected reject for profile {bad!r}"
-    print("[PASS] Web Host/profile sanitization & web_auth default=1 & 10-band EQ API")
+    print("[PASS] Web Host/profile sanitization, zero-auth contract, Origin CSRF & 10-band EQ API")
 
 
 def main() -> int:
-    token = secrets.token_bytes(32)
     test_audio_converter()
     test_dsp_math_mirror()
-    test_web_host_sanitize_and_auth_policy()
+    test_web_host_sanitize_and_zero_auth_policy()
     test_clock_drift_2h()
     test_simulated_pause_65s()
-    test_protocol_and_security(token)
+    test_protocol_and_security()
     test_sender_reconnect_and_pause()
     print("\nALL HOST HARNESS TESTS PASSED.")
     return 0

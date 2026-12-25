@@ -1,14 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Patch build/ytm-stream.elf in-memory from config.local.json and deploy to elfldr.
 
-Zero secrets/IPs are written to build/ytm-stream.elf on disk or onto PS5 storage.
-For standalone Payload Manager launch, ytm-stream.elf falls back to
-/data/ytm-stream/config.json (auto-generating a random token + setup PIN toast).
+No auth keys/tokens required. For standalone Payload Manager launch, just drop
+ytm-stream.elf directly — it auto-creates /data/ytm-stream/config.json (0600).
 """
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import socket
 import struct
@@ -22,30 +20,12 @@ DAEMON_CONFIG_MAGIC = 0x59544D4441454D32  # "YTMDAEM2"
 
 
 def patch_daemon_config(elf: bytearray, cfg: dict) -> bytearray:
-    token_hex = str(cfg.get("auth_token", "")).strip()
-    if token_hex.startswith("REPLACE_") or len(token_hex) != 64:
-        raise ValueError("auth_token in config.local.json must be 64 hex chars (32 bytes)")
-    token = bytes.fromhex(token_hex)
-
     stream_port = int(cfg.get("stream_port", 9246))
     web_port = int(cfg.get("web_port", 9248))
     target_ms = int(cfg.get("target_buffer_ms", 1100))
     prime_ms = int(cfg.get("prime_buffer_ms", 1050))
-    allowed_ip = str(cfg.get("allowed_sender_ip", "") or "").strip()
-    if allowed_ip:
-        ipaddress.IPv4Address(allowed_ip)
-    allowed_bytes = allowed_ip.encode("ascii")
-    if len(allowed_bytes) >= 64:
-        raise ValueError("allowed_sender_ip too long")
-    allowed_padded = allowed_bytes + b"\x00" * (64 - len(allowed_bytes))
 
-    web_pin = str(cfg.get("web_pin", "") or "").strip()
-    pin_bytes = web_pin.encode("utf-8")
-    if len(pin_bytes) >= 24:
-        raise ValueError("web_pin must be <= 23 bytes")
-    pin_padded = pin_bytes + b"\x00" * (24 - len(pin_bytes))
-
-    # Matches struct YtmDaemonConfig (v2) in ps5/protocol/ytm_proto.h
+    # Matches struct YtmDaemonConfig (v2 binary layout, reserved fields zeroed)
     packed = struct.pack(
         "<QIHHII32s64s24s",
         DAEMON_CONFIG_MAGIC,
@@ -54,9 +34,9 @@ def patch_daemon_config(elf: bytearray, cfg: dict) -> bytearray:
         web_port,
         target_ms,
         prime_ms,
-        token,
-        allowed_padded,
-        pin_padded,
+        bytes(32),
+        bytes(64),
+        bytes(24),
     )
 
     needle = struct.pack("<QI", DAEMON_CONFIG_MAGIC, 2)
