@@ -114,8 +114,42 @@ jobs:
           name: yt2k-android-apk
           path: dist-android/
 
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Windows sender + tray build deps
+        run: python -m pip install -r sender/requirements-tray.txt
+
+      - name: Build portable yt2k-sender.exe
+        run: python tools/build_win_exe.py
+
+      - name: Smoke-test standalone yt2k-sender.exe in clean directory
+        shell: pwsh
+        run: |
+          $tmp = Join-Path $env:RUNNER_TEMP "yt2k-clean-test"
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          Copy-Item "dist\yt2k-sender.exe" (Join-Path $tmp "yt2k-sender.exe")
+          $out = Join-Path $tmp "selftest.txt"
+          $p = Start-Process -FilePath (Join-Path $tmp "yt2k-sender.exe") -ArgumentList "--self-test", $out -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "yt2k-sender.exe exited $($p.ExitCode)" }
+          Get-Content $out
+
+      - name: Upload Windows EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: yt2k-win-exe
+          path: dist/yt2k-sender.exe
+
   release:
-    needs: [build-ps5, build-android]
+    needs: [build-ps5, build-android, build-windows]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:
@@ -133,10 +167,16 @@ jobs:
           name: yt2k-android-apk
           path: dist
 
+      - name: Download Windows EXE artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: yt2k-win-exe
+          path: dist
+
       - name: Generate SHA256SUMS.txt
         run: |
           cd dist
-          sha256sum ytm-probe.elf ytm-stream.elf yt2k-android-debug.apk > SHA256SUMS.txt
+          sha256sum ytm-probe.elf ytm-stream.elf yt2k-android-debug.apk yt2k-sender.exe > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Publish GitHub Release
@@ -144,7 +184,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" \
-            dist/ytm-probe.elf dist/ytm-stream.elf dist/yt2k-android-debug.apk dist/SHA256SUMS.txt \
+            dist/ytm-probe.elf dist/ytm-stream.elf dist/yt2k-android-debug.apk dist/yt2k-sender.exe dist/SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" \
             --title "yt2k $GITHUB_REF_NAME" \
             --generate-notes

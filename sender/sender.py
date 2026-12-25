@@ -234,7 +234,15 @@ def run_sender(
     max_reconnects: int = 0,
     silence_after_idle: bool = True,
     on_stats=None,
+    on_status=None,
+    reset_event: threading.Event | None = None,
 ) -> int:
+    def _emit_status(state: str, message: str) -> None:
+        if on_status:
+            try:
+                on_status(state, message)
+            except Exception:
+                pass
     if stop_event is None:
         stop_event = threading.Event()
     if len(token) != 32:
@@ -263,6 +271,7 @@ def run_sender(
             rx_stop = threading.Event()
             try:
                 print(f"[sender] Connecting to {host}:{port} ...")
+                _emit_status("connecting", f"Connecting to {host}:{port}…")
                 sock = socket.create_connection((host, port), timeout=5.0)
                 sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                 sock.settimeout(5.0)
@@ -277,6 +286,7 @@ def run_sender(
                     raise PermissionError(f"server rejected HELLO: ver={ver} status={status} wstate={wstate}")
 
                 print(f"[sender] Connected & authenticated (worker_state={wstate}). Streaming...")
+                _emit_status("live", f"Streaming live ({host}:{port})")
                 backoff = 0.5
                 queue.clear()
                 if capture and capture.converter:
@@ -298,6 +308,7 @@ def run_sender(
                             return
                         if mt == MSG_STOP and (fl & 2):
                             print("[sender] Taken over by another device — stopping cleanly.")
+                            _emit_status("preempted", "Taken over by another device")
                             preempted.set()
                             rx_stop.set()
                             return
@@ -336,6 +347,9 @@ def run_sender(
                 next_send = time.monotonic()
                 last_ping = next_send
                 while not stop_event.is_set() and not rx_stop.is_set():
+                    if reset_event is not None and reset_event.is_set():
+                        reset_event.clear()
+                        sock.sendall(pack_frame(MSG_RESET, 0))
                     now = time.monotonic()
                     if now - last_ping >= 1.0:
                         last_ping = now
@@ -380,12 +394,14 @@ def run_sender(
                     raise rx_err[0]
             except PermissionError as exc:
                 print(f"[sender] FATAL auth/config error: {exc}", file=sys.stderr)
+                _emit_status("error", str(exc))
                 return 1
             except (OSError, ConnectionError, ValueError) as exc:
                 if stop_event.is_set():
                     break
                 reconnects += 1
                 print(f"[sender] Link error ({exc}); reconnecting in {backoff:.1f}s (attempt #{reconnects})...")
+                _emit_status("connecting", f"Reconnecting (#{reconnects})…")
                 if max_reconnects and reconnects >= max_reconnects:
                     return 1
                 stop_event.wait(backoff)
@@ -401,6 +417,8 @@ def run_sender(
         if capture is not None:
             capture.stop()
     print("[sender] Stopped cleanly.")
+    if stop_event.is_set():
+        _emit_status("idle", "Idle")
     return 0
 
 
@@ -428,8 +446,12 @@ def main() -> int:
     if not host or host.startswith("REPLACE_"):
         print("ps5_host not configured in config.local.json", file=sys.stderr)
         return 2
-    if len(token_hex) != 64 or token_hex.startswith("REPLACE_"):
-        print("auth_token in config.local.json must be 64 hex chars", file=sys.stderr)
+    if not token_hex:
+        token = bytes(32)
+    elif len(token_hex) == 64 and not token_hex.startswith("REPLACE_"):
+        token = bytes.fromhex(token_hex)
+    else:
+        print("auth_token must be blank (if tcp_auth=false) or 64 hex chars", file=sys.stderr)
         return 2
 
     stop_event = threading.Event()
@@ -438,7 +460,7 @@ def main() -> int:
     return run_sender(
         host=host,
         port=port,
-        token=bytes.fromhex(token_hex),
+        token=token,
         chunk_frames=chunk_frames,
         device_index=dev_idx,
         use_tone=args.tone,

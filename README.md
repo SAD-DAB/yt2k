@@ -4,7 +4,8 @@
 
 - **Embedded HTTPS/WSS Web UI (`:9248`)** hosted directly on the PS5 (on-device ECDSA P-256 self-signed cert via `mbedtls-3.6.8`, automatic `http:// -> https://` `301` redirect) — Payload Manager-style control from any PC or phone browser.
 - **Zero-install browser streaming:** PC live tab/system audio via `getDisplayMedia` (`AudioWorklet -> MessageChannel -> Web Worker`, no Chrome insecure-origin flags) + PC & mobile local audio file player (`<input type="file">`).
-- **Native Windows sender (`sender/sender.py`, TCP `:9246`):** WASAPI loopback capture (zero Chrome throttling, works headless/minimized).
+- **Portable Windows tray app (`yt2k-sender.exe`):** Single-file `.exe` with zero Python/pip/DLL setup, runs silently in the system tray (zero console window, zero Chrome throttling).
+- **Native Windows CLI sender (`sender/sender.py`, TCP `:9246`):** WASAPI loopback capture (zero Chrome throttling, works headless/minimized).
 - **Native Android sender (`android/`, TCP `:9246`):** Direct **Phone -> PS5** (zero PC needed, no root, no Shizuku) using `MediaProjection` + `AudioPlaybackCapture` (`USAGE_MEDIA`).
 - **Daemon-side DSP** (never inside `SceShellUI`): smooth `0–150%` volume + Mute ramp, 3-band RBJ biquad EQ (`±12 dB`, presets), soft limiter (`±0.92` knee), live Peak/RMS meters, and 4 live latency presets (`Low 600` / `Tight 1100` default / `Balanced 1600` / `Safe 2500 ms`).
 - **Unconditional takeover without reconnect loops:** Any new TCP or WebSocket connection cleanly ends the previous sender (`YTM_STOP_PREEMPTED=0x0002` on TCP / close code `4001` on WS) so kicked senders stop cleanly instead of fighting back.
@@ -114,6 +115,13 @@ py -3.12 tools/build_ps5.py     # Linux: python3 tools/build_ps5.py
 
 Outputs (gitignored): `build/ytm-probe.elf` and `build/ytm-stream.elf`.
 
+### Portable Windows Tray EXE
+```powershell
+.venv\Scripts\python.exe -m pip install -r sender/requirements-tray.txt
+.venv\Scripts\python.exe tools/build_win_exe.py
+```
+Output (gitignored): `dist/yt2k-sender.exe`.
+
 ### Android APK (Portable, No Android Studio)
 Place Temurin JDK 17 at `.local-tools/jdk-17`, Android SDK (`platform-tools`, `platforms;android-35`, `build-tools;35.0.0`) at `.local-tools/android-sdk`, and run:
 
@@ -142,7 +150,14 @@ Output (gitignored): `android/app/build/outputs/apk/debug/app-debug.apk` (also p
 3. **HyperOS / battery tip:** App Info -> Battery saver -> **No restrictions** (and lock `yt2k` in Recents).
 4. Tap **Start Streaming** -> open YouTube ReVanced (or test YouTube / YT Music). Use **Open Web UI** for live Volume, Mute, 3-band EQ, and Latency presets.
 
-### 4. Windows WASAPI Sender (`sender.py`, Best for Minimized/Headless PC)
+### 4. Portable Windows Tray App (`yt2k-sender.exe`, Best for Background PC)
+Download `yt2k-sender.exe` from GitHub Releases (single portable file — no Python or pip needed; unsigned PyInstaller EXEs may show a Windows SmartScreen *"More info -> Run anyway"* prompt).
+- Double-click to run silently in the **system tray** (zero terminal window, zero Chrome minimize throttling).
+- Settings save to `yt2k-sender.json` next to the `.exe` (or `%APPDATA%\yt2k\config.json` if the folder is read-only).
+- Leave **TCP Auth Token** blank if you enabled `"tcp_auth": false` on the PS5; otherwise paste the 64-hex token from `/data/ytm-stream/config.json`.
+- Right-click tray icon for **Start / Stop / Flush / Open Web UI / Settings / Exit**. Automatically stops cleanly when another device takes over.
+
+### 5. Windows CLI Sender (`sender.py`)
 ```powershell
 Copy-Item config.example.json config.local.json   # edit ps5_host + 64-hex auth_token
 py -3.12 -m venv .venv

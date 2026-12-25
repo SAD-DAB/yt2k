@@ -15,5 +15,8 @@ This repository is licensed under the **GNU General Public License v3.0 or later
 | **Gradle** | https://gradle.org/ | `8.14.9` (SHA-256 `a74b0d619ee5e00f660528209c00d653b176ff2bdd98f449573c5817c74cb8ff`) | Apache-2.0 | Android build system (wrapper in `android/`, distribution downloaded at build time) |
 | **Android SDK Command-Line Tools** | https://developer.android.com/studio | `cmdline-tools;24.0` (`commandlinetools-win-17093898_latest.zip`, SHA-1 `967ec3b35648fec8bb5720e2745b04073767a1ce`) | Android SDK License | Local Android build SDK (`platforms;android-35`, `build-tools;35.0.0`) — downloaded locally / CI, not committed |
 | **AndroidX Core KTX / AppCompat / AGP / Kotlin** | Google Maven / Maven Central | `core-ktx:1.15.0`, `appcompat:1.7.0`, AGP `8.9.3`, Kotlin `2.1.21` | Apache-2.0 | Native Android APK dependencies (resolved by Gradle, not vendored) |
+| **pystray** | https://github.com/moses-palmer/pystray | `0.19.5` | LGPL-3.0 | Windows system-tray icon & menu for `yt2k-sender.exe` (installed via pip, not vendored) |
+| **Pillow** | https://python-pillow.org | `13.0.0` | MIT-CMU | In-memory tray icon & `.ico` generation for `yt2k-sender.exe` (installed via pip, not vendored) |
+| **PyInstaller** | https://pyinstaller.org | `6.22.3` | GPL-2.0-or-later (with bootloader exception) | Bundles `yt2k-sender.exe` standalone Windows executable (build-time tool) |
 
 No code from `dcord` or `PlayPod`'s AGPL-3.0-or-later `overlay/src/`, `src/`, or `player/` directories is included in this repository.
