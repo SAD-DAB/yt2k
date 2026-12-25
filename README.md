@@ -144,9 +144,7 @@ py -3.12 tools/control_stream.py status|reset|stop|shutdown
 - **PC Browser Live (`getDisplayMedia`):**
   - Works cleanly while Chrome stays open or **windowed with a small strip of the window visible on screen**. Taskbar-minimized Chrome throttles silent `AudioContext` capture on Windows — use `yt2k-sender.exe` for headless/minimized PC capture.
 - **Other limits:**
-  - Extended 2-hour gameplay soak has not been run yet (v1 verified `15m 16s`).
   - Mobile browsers (Android Chrome/Firefox, iOS Safari) do not support `getDisplayMedia()` internal audio capture — use the Android APK for live app capture or the **Local Audio Files** tab for local files.
-  - No Rest Mode survival, auto-start on boot, game-audio ducking, PS5 Control Center card, or remote media-key feedback.
 
 ---
 
