@@ -40,7 +40,7 @@ void arc4random_buf(void *buf, std::size_t nbytes);
 #define YTM_WEB_MAX_CLIENTS   4
 #define YTM_WEB_MAX_SESSIONS  8
 #define YTM_WEB_RX_CAP        20480u
-#define YTM_WEB_TX_CAP        49152u
+#define YTM_WEB_TX_CAP        65536u
 
 struct YtmWebSession {
     bool active = false;
@@ -52,7 +52,10 @@ struct YtmWebCallbacks {
     void *ctx = nullptr;
     void (*fill_status_json)(void *ctx, char *out, std::size_t cap, bool authed) = nullptr;
     bool (*set_audio)(void *ctx, int has_vol, int vol, int has_mute, int mute,
-                      int has_b, float b, int has_m, float m, int has_t, float t) = nullptr;
+                      int has_eq, const float eq[YTM_EQ_BANDS]) = nullptr;
+    void (*fill_profiles_json)(void *ctx, char *out, std::size_t cap) = nullptr;
+    bool (*update_eq_profile)(void *ctx, const char *action, const char *name,
+                              const float eq[YTM_EQ_BANDS], char *resp, std::size_t cap) = nullptr;
     bool (*set_latency)(void *ctx, const char *preset, long target_ms, long prime_ms) = nullptr;
     bool (*control)(void *ctx, const char *action) = nullptr;
     bool (*update_settings)(void *ctx, const char *new_pin, int has_ip, const char *ip,
@@ -498,9 +501,16 @@ struct YtmWebServer {
         const bool authed = !need_auth() || is_authed(hdrs, cur_sid);
 
         if (std::strcmp(method, "GET") == 0 && std::strcmp(path_only, "/api/status") == 0) {
-            char jbuf[1536];
+            char jbuf[2048];
             cb.fill_status_json(cb.ctx, jbuf, sizeof(jbuf), authed);
             return send_json(c, 200, "OK", jbuf);
+        }
+
+        if (std::strcmp(method, "GET") == 0 && std::strcmp(path_only, "/api/eq-profiles") == 0) {
+            if (!authed) return send_json(c, 401, "Unauthorized", "{\"error\":\"login required\"}");
+            char pbuf[4096]{"{\"profiles\":[]}"};
+            if (cb.fill_profiles_json) cb.fill_profiles_json(cb.ctx, pbuf, sizeof(pbuf));
+            return send_json(c, 200, "OK", pbuf);
         }
 
         if (std::strcmp(method, "POST") == 0) {
@@ -521,13 +531,36 @@ struct YtmWebServer {
                 long lv = 0; int bv = 0;
                 int has_vol = ytm_cfg::json_get_long(body, "volume_pct", lv);
                 int has_mute = ytm_cfg::json_get_bool(body, "muted", bv);
-                float bass = 0, mid = 0, treb = 0;
-                int has_b = ytm_cfg::json_get_float(body, "bass_db", bass);
-                int has_m = ytm_cfg::json_get_float(body, "mid_db", mid);
-                int has_t = ytm_cfg::json_get_float(body, "treble_db", treb);
-                bool ok = cb.set_audio(cb.ctx, has_vol, int(lv), has_mute, bv, has_b, bass, has_m, mid, has_t, treb);
+                float eq[YTM_EQ_BANDS]{};
+                int has_eq = ytm_cfg::json_get_float_array(body, "eq", eq, YTM_EQ_BANDS) ? 1 : 0;
+                if (!has_eq) {
+                    float bass = 0, mid = 0, treb = 0;
+                    int hb = ytm_cfg::json_get_float(body, "bass_db", bass) ? 1 : 0;
+                    int hm = ytm_cfg::json_get_float(body, "mid_db", mid) ? 1 : 0;
+                    int ht = ytm_cfg::json_get_float(body, "treble_db", treb) ? 1 : 0;
+                    if (hb || hm || ht) {
+                        has_eq = 2; /* legacy 3-band partial hint */
+                        eq[1] = bass; eq[5] = mid; eq[8] = treb;
+                        eq[0] = float(hb); eq[2] = float(hm); eq[3] = float(ht);
+                    }
+                }
+                bool ok = cb.set_audio(cb.ctx, has_vol, int(lv), has_mute, bv, has_eq, eq);
                 return send_json(c, ok ? 200 : 400, ok ? "OK" : "Bad Request",
                                  ok ? "{\"ok\":true}" : "{\"error\":\"invalid audio params\"}");
+            }
+            if (std::strcmp(path_only, "/api/eq-profiles") == 0) {
+                char act[16]{}, name[40]{};
+                float eq[YTM_EQ_BANDS]{};
+                if (!ytm_cfg::json_get_str(body, "action", act, sizeof(act)) ||
+                    !ytm_cfg::json_get_str(body, "name", name, sizeof(name))) {
+                    return send_json(c, 400, "Bad Request", "{\"error\":\"missing action/name\"}");
+                }
+                if (std::strcmp(act, "save") == 0 && !ytm_cfg::json_get_float_array(body, "eq", eq, YTM_EQ_BANDS)) {
+                    return send_json(c, 400, "Bad Request", "{\"error\":\"invalid eq array\"}");
+                }
+                char resp[4096]{"{\"error\":\"unavailable\"}"};
+                bool ok = cb.update_eq_profile && cb.update_eq_profile(cb.ctx, act, name, eq, resp, sizeof(resp));
+                return send_json(c, ok ? 200 : 400, ok ? "OK" : "Bad Request", resp);
             }
             if (std::strcmp(path_only, "/api/latency") == 0) {
                 char preset[32]{};

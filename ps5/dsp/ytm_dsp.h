@@ -1,10 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
- * Daemon-side float32 DSP chain for yt2k v2 (runs outside SceShellUI):
- *   1. 3-band Biquad EQ (RBJ Cookbook, 48 kHz stereo):
- *      - Bass:   low-shelf  @ 100 Hz,  Q=0.70710678, -12..+12 dB
- *      - Mid:    peaking    @ 1000 Hz, Q=0.9,        -12..+12 dB
- *      - Treble: high-shelf @ 8000 Hz, Q=0.70710678, -12..+12 dB
+ * Daemon-side float32 DSP chain for yt2k v2.3 (runs outside SceShellUI):
+ *   1. 10-band ISO graphic Biquad EQ (RBJ Cookbook, 48 kHz stereo, +/-12 dB):
+ *      - Band 0:    low-shelf  @    31.25 Hz, Q=0.70710678
+ *      - Bands 1-8: peaking    @ 62.5, 125, 250, 500, 1000, 2000, 4000, 8000 Hz, Q=1.414
+ *      - Band 9:    high-shelf @ 16000 Hz,    Q=0.70710678
+ *      (Identity bands skipped; exact bit-transparent bypass when flat & unity gain.)
  *   2. Volume (0..150%) + Mute with ~10 ms (480-frame) linear gain ramp.
  *   3. Soft limiter above +/-0.92 full scale before int16 clamp (anti-wrap).
  *   4. Per-chunk L/R Peak & RMS level meters.
@@ -17,18 +18,22 @@
 
 #define YTM_DSP_PI 3.14159265358979323846
 #define YTM_DSP_RAMP_FRAMES 480.0f /* 10 ms @ 48 kHz */
+#define YTM_EQ_BANDS 10
+
+static const float YTM_EQ_FREQS[YTM_EQ_BANDS] = {
+    31.25f, 62.5f, 125.0f, 250.0f, 500.0f, 1000.0f, 2000.0f, 4000.0f, 8000.0f, 16000.0f
+};
 
 struct ytm_biquad {
     float b0, b1, b2, a1, a2;
     float z1[2], z2[2]; /* L/R transposed direct form II state */
+    int active;
 };
 
 struct ytm_dsp_settings {
-    int   volume_pct;   /* 0..150 */
-    int   muted;        /* 0 or 1 */
-    float bass_db;      /* -12..+12 */
-    float mid_db;       /* -12..+12 */
-    float treble_db;    /* -12..+12 */
+    int   volume_pct;              /* 0..150 */
+    int   muted;                   /* 0 or 1 */
+    float eq_db[YTM_EQ_BANDS];     /* -12..+12 per band */
 };
 
 struct ytm_dsp_meter {
@@ -42,9 +47,7 @@ struct ytm_dsp {
     struct ytm_dsp_settings cfg;
     float sample_rate;
 
-    struct ytm_biquad bass;
-    struct ytm_biquad mid;
-    struct ytm_biquad treble;
+    struct ytm_biquad bands[YTM_EQ_BANDS];
     int eq_active;
 
     float cur_gain;
@@ -72,6 +75,7 @@ static inline void ytm_biquad_reset(struct ytm_biquad *q) {
 static inline void ytm_biquad_identity(struct ytm_biquad *q) {
     q->b0 = 1.0f; q->b1 = 0.0f; q->b2 = 0.0f;
     q->a1 = 0.0f; q->a2 = 0.0f;
+    q->active = 0;
 }
 
 static inline void ytm_biquad_lowshelf(struct ytm_biquad *q, float fs, float fc, float Q, float gain_db) {
@@ -88,6 +92,7 @@ static inline void ytm_biquad_lowshelf(struct ytm_biquad *q, float fs, float fc,
     q->b2 = (float)((A * ((A + 1.0) - (A - 1.0) * cosw - sqA)) / a0);
     q->a1 = (float)((-2.0 * ((A - 1.0) + (A + 1.0) * cosw)) / a0);
     q->a2 = (float)(((A + 1.0) + (A - 1.0) * cosw - sqA) / a0);
+    q->active = 1;
 }
 
 static inline void ytm_biquad_highshelf(struct ytm_biquad *q, float fs, float fc, float Q, float gain_db) {
@@ -104,6 +109,7 @@ static inline void ytm_biquad_highshelf(struct ytm_biquad *q, float fs, float fc
     q->b2 = (float)((A * ((A + 1.0) + (A - 1.0) * cosw - sqA)) / a0);
     q->a1 = (float)((2.0 * ((A - 1.0) - (A + 1.0) * cosw)) / a0);
     q->a2 = (float)(((A + 1.0) - (A - 1.0) * cosw - sqA) / a0);
+    q->active = 1;
 }
 
 static inline void ytm_biquad_peaking(struct ytm_biquad *q, float fs, float fc, float Q, float gain_db) {
@@ -119,6 +125,7 @@ static inline void ytm_biquad_peaking(struct ytm_biquad *q, float fs, float fc, 
     q->b2 = (float)((1.0 - alpha * A) / a0);
     q->a1 = (float)((-2.0 * cosw) / a0);
     q->a2 = (float)((1.0 - alpha / A) / a0);
+    q->active = 1;
 }
 
 static inline float ytm_biquad_step(struct ytm_biquad *q, int ch, float x) {
@@ -146,32 +153,38 @@ static inline void ytm_dsp_apply_settings(struct ytm_dsp *d, const struct ytm_ds
     if (vol > 150) vol = 150;
     d->cfg.volume_pct = vol;
     d->cfg.muted = s->muted ? 1 : 0;
-    d->cfg.bass_db = ytm_dsp_clampf(s->bass_db, -12.0f, 12.0f);
-    d->cfg.mid_db = ytm_dsp_clampf(s->mid_db, -12.0f, 12.0f);
-    d->cfg.treble_db = ytm_dsp_clampf(s->treble_db, -12.0f, 12.0f);
 
+    int any_active = 0;
+    for (int b = 0; b < YTM_EQ_BANDS; ++b) {
+        float g = ytm_dsp_clampf(s->eq_db[b], -12.0f, 12.0f);
+        d->cfg.eq_db[b] = g;
+        if (b == 0) {
+            ytm_biquad_lowshelf(&d->bands[b], d->sample_rate, YTM_EQ_FREQS[b], 0.70710678f, g);
+        } else if (b == YTM_EQ_BANDS - 1) {
+            ytm_biquad_highshelf(&d->bands[b], d->sample_rate, YTM_EQ_FREQS[b], 0.70710678f, g);
+        } else {
+            ytm_biquad_peaking(&d->bands[b], d->sample_rate, YTM_EQ_FREQS[b], 1.41421356f, g);
+        }
+        if (d->bands[b].active) any_active = 1;
+    }
+    d->eq_active = any_active;
     d->target_gain = d->cfg.muted ? 0.0f : ((float)d->cfg.volume_pct / 100.0f);
-    d->eq_active = (fabsf(d->cfg.bass_db) >= 0.05f ||
-                    fabsf(d->cfg.mid_db) >= 0.05f ||
-                    fabsf(d->cfg.treble_db) >= 0.05f);
-
-    ytm_biquad_lowshelf(&d->bass, d->sample_rate, 100.0f, 0.70710678f, d->cfg.bass_db);
-    ytm_biquad_peaking(&d->mid, d->sample_rate, 1000.0f, 0.9f, d->cfg.mid_db);
-    ytm_biquad_highshelf(&d->treble, d->sample_rate, 8000.0f, 0.70710678f, d->cfg.treble_db);
 }
 
 static inline void ytm_dsp_init(struct ytm_dsp *d, float sample_rate) {
     memset(d, 0, sizeof(*d));
     d->sample_rate = (sample_rate > 0.0f) ? sample_rate : 48000.0f;
-    struct ytm_dsp_settings def = {100, 0, 0.0f, 0.0f, 0.0f};
+    struct ytm_dsp_settings def;
+    memset(&def, 0, sizeof(def));
+    def.volume_pct = 100;
     ytm_dsp_apply_settings(d, &def);
     d->cur_gain = 1.0f;
 }
 
 static inline void ytm_dsp_reset_state(struct ytm_dsp *d) {
-    ytm_biquad_reset(&d->bass);
-    ytm_biquad_reset(&d->mid);
-    ytm_biquad_reset(&d->treble);
+    for (int b = 0; b < YTM_EQ_BANDS; ++b) {
+        ytm_biquad_reset(&d->bands[b]);
+    }
 }
 
 static inline void ytm_dsp_process_s16le(struct ytm_dsp *d, uint8_t *bytes, uint32_t frames) {
@@ -188,12 +201,12 @@ static inline void ytm_dsp_process_s16le(struct ytm_dsp *d, uint8_t *bytes, uint
 
         if (!bypass) {
             if (d->eq_active) {
-                l = ytm_biquad_step(&d->bass, 0, l);
-                l = ytm_biquad_step(&d->mid, 0, l);
-                l = ytm_biquad_step(&d->treble, 0, l);
-                r = ytm_biquad_step(&d->bass, 1, r);
-                r = ytm_biquad_step(&d->mid, 1, r);
-                r = ytm_biquad_step(&d->treble, 1, r);
+                for (int b = 0; b < YTM_EQ_BANDS; ++b) {
+                    if (d->bands[b].active) {
+                        l = ytm_biquad_step(&d->bands[b], 0, l);
+                        r = ytm_biquad_step(&d->bands[b], 1, r);
+                    }
+                }
             }
 
             float diff = d->target_gain - d->cur_gain;

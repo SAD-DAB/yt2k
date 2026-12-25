@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
- * Standalone /data/ytm-stream/config.json persistence + salted SHA-256 PIN auth.
- * Zero libc++ / zero third-party JSON library (bounded flat-object parser).
+ * Standalone /data/ytm-stream/config.json & eq-profiles.json persistence
+ * plus salted SHA-256 PIN auth. Zero libc++ / zero third-party JSON library.
  */
 #pragma once
 
@@ -21,6 +21,18 @@ extern "C" {
 void arc4random_buf(void *buf, std::size_t nbytes);
 }
 
+#define YTM_MAX_EQ_PROFILES 12
+
+struct YtmEqProfile {
+    char name[25]{}; /* max 24 sanitized chars + NUL */
+    float eq_db[YTM_EQ_BANDS]{};
+};
+
+struct YtmEqProfileStore {
+    int count = 0;
+    YtmEqProfile items[YTM_MAX_EQ_PROFILES]{};
+};
+
 struct YtmPersistentConfig {
     std::uint16_t stream_port = YTM_DEFAULT_PORT;
     std::uint16_t web_port = YTM_DEFAULT_WEB_PORT;
@@ -33,9 +45,7 @@ struct YtmPersistentConfig {
 
     int   volume_pct = 100;
     int   muted = 0;
-    float bass_db = 0.0f;
-    float mid_db = 0.0f;
-    float treble_db = 0.0f;
+    float eq_db[YTM_EQ_BANDS]{};
     int   web_auth = 1; /* Default ON in public repo; opt-in false disables Web UI login */
     int   tcp_auth = 1; /* Default ON in public repo; opt-in false disables TCP :9246 token check */
 };
@@ -160,6 +170,21 @@ inline bool json_get_float(const char *json, const char *key, float &out) {
     return true;
 }
 
+inline bool json_get_float_array(const char *json, const char *key, float *out, int count) {
+    const char *v = find_json_value(json, key);
+    if (!v || *v != '[') return false;
+    ++v;
+    for (int i = 0; i < count; ++i) {
+        while (*v == ' ' || *v == '\t' || *v == '\r' || *v == '\n' || *v == ',') ++v;
+        char *end = nullptr;
+        float val = std::strtof(v, &end);
+        if (end == v) return false;
+        out[i] = ytm_dsp_clampf(val, -12.0f, 12.0f);
+        v = end;
+    }
+    return true;
+}
+
 inline bool json_get_bool(const char *json, const char *key, int &out) {
     const char *v = find_json_value(json, key);
     if (!v) return false;
@@ -168,6 +193,53 @@ inline bool json_get_bool(const char *json, const char *key, int &out) {
     if (*v == '1') { out = 1; return true; }
     if (*v == '0') { out = 0; return true; }
     return false;
+}
+
+inline bool sanitize_profile_name(const char *raw, char out[25]) {
+    if (!raw) return false;
+    while (*raw == ' ' || *raw == '\t') ++raw;
+    std::size_t n = std::strlen(raw);
+    while (n > 0 && (raw[n - 1] == ' ' || raw[n - 1] == '\t' || raw[n - 1] == '\r' || raw[n - 1] == '\n')) --n;
+    if (n == 0 || n > 24) return false;
+    for (std::size_t i = 0; i < n; ++i) {
+        unsigned char c = static_cast<unsigned char>(raw[i]);
+        bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+                  c == ' ' || c == '_' || c == '-' || c == '+' || c == '.' || c == '(' || c == ')';
+        if (!ok) return false;
+        out[i] = static_cast<char>(c);
+    }
+    out[n] = '\0';
+    return true;
+}
+
+inline void format_eq_json(const float eq[YTM_EQ_BANDS], char *out, std::size_t cap) {
+    std::size_t off = 0;
+    off += static_cast<std::size_t>(std::snprintf(out + off, cap - off, "["));
+    for (int i = 0; i < YTM_EQ_BANDS && off + 16 < cap; ++i) {
+        off += static_cast<std::size_t>(std::snprintf(
+            out + off, cap - off, "%s%.1f", i ? "," : "", double(eq[i])));
+    }
+    if (off + 2 < cap) std::snprintf(out + off, cap - off, "]");
+}
+
+inline bool write_atomic_0600(const char *path, const char *buf, std::size_t len) {
+    char tmp_path[256];
+    std::snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path);
+    int fd = open(tmp_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) return false;
+    ssize_t w = write(fd, buf, len);
+    int crc = close(fd);
+    if (w != static_cast<ssize_t>(len) || crc != 0) {
+        (void)unlink(tmp_path);
+        return false;
+    }
+    (void)chmod(tmp_path, 0600);
+    if (rename(tmp_path, path) != 0) {
+        (void)unlink(tmp_path);
+        return false;
+    }
+    (void)chmod(path, 0600);
+    return true;
 }
 
 inline bool load_file(const char *path, YtmPersistentConfig &cfg) {
@@ -205,21 +277,25 @@ inline bool load_file(const char *path, YtmPersistentConfig &cfg) {
     if (json_get_long(buf, "volume_pct", lv) && lv >= 0 && lv <= 150)
         cfg.volume_pct = static_cast<int>(lv);
     (void)json_get_bool(buf, "muted", cfg.muted);
-    if (json_get_float(buf, "bass_db", fv)) cfg.bass_db = ytm_dsp_clampf(fv, -12.0f, 12.0f);
-    if (json_get_float(buf, "mid_db", fv)) cfg.mid_db = ytm_dsp_clampf(fv, -12.0f, 12.0f);
-    if (json_get_float(buf, "treble_db", fv)) cfg.treble_db = ytm_dsp_clampf(fv, -12.0f, 12.0f);
+    if (!json_get_float_array(buf, "eq_db", cfg.eq_db, YTM_EQ_BANDS)) {
+        /* Migrate legacy 3-band config (62.5 Hz / 1 kHz / 8 kHz) */
+        if (json_get_float(buf, "bass_db", fv)) cfg.eq_db[1] = ytm_dsp_clampf(fv, -12.0f, 12.0f);
+        if (json_get_float(buf, "mid_db", fv)) cfg.eq_db[5] = ytm_dsp_clampf(fv, -12.0f, 12.0f);
+        if (json_get_float(buf, "treble_db", fv)) cfg.eq_db[8] = ytm_dsp_clampf(fv, -12.0f, 12.0f);
+    }
     (void)json_get_bool(buf, "web_auth", cfg.web_auth);
     (void)json_get_bool(buf, "tcp_auth", cfg.tcp_auth);
     return true;
 }
 
 inline bool save_file(const char *path, const YtmPersistentConfig &cfg) {
-    char tok_hex[65], salt_hex[33], hash_hex[65];
+    char tok_hex[65], salt_hex[33], hash_hex[65], eq_json[128];
     bytes_to_hex(cfg.auth_token, sizeof(cfg.auth_token), tok_hex);
     bytes_to_hex(cfg.pin_salt, sizeof(cfg.pin_salt), salt_hex);
     bytes_to_hex(cfg.pin_hash, sizeof(cfg.pin_hash), hash_hex);
+    format_eq_json(cfg.eq_db, eq_json, sizeof(eq_json));
 
-    char buf[1024];
+    char buf[1280];
     int n = std::snprintf(
         buf, sizeof(buf),
         "{\n"
@@ -233,9 +309,7 @@ inline bool save_file(const char *path, const YtmPersistentConfig &cfg) {
         "  \"allowed_sender_ip\": \"%s\",\n"
         "  \"volume_pct\": %d,\n"
         "  \"muted\": %s,\n"
-        "  \"bass_db\": %.2f,\n"
-        "  \"mid_db\": %.2f,\n"
-        "  \"treble_db\": %.2f,\n"
+        "  \"eq_db\": %s,\n"
         "  \"web_auth\": %s,\n"
         "  \"tcp_auth\": %s\n"
         "}\n",
@@ -249,30 +323,61 @@ inline bool save_file(const char *path, const YtmPersistentConfig &cfg) {
         cfg.allowed_sender_ip,
         cfg.volume_pct,
         cfg.muted ? "true" : "false",
-        double(cfg.bass_db),
-        double(cfg.mid_db),
-        double(cfg.treble_db),
+        eq_json,
         cfg.web_auth ? "true" : "false",
         cfg.tcp_auth ? "true" : "false");
     if (n <= 0 || static_cast<std::size_t>(n) >= sizeof(buf)) return false;
+    return write_atomic_0600(path, buf, static_cast<std::size_t>(n));
+}
 
-    char tmp_path[256];
-    std::snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path);
-    int fd = open(tmp_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    if (fd < 0) return false;
-    ssize_t w = write(fd, buf, static_cast<std::size_t>(n));
-    int crc = close(fd);
-    if (w != n || crc != 0) {
-        (void)unlink(tmp_path);
-        return false;
+inline void load_eq_profiles(const char *path, YtmEqProfileStore &store) {
+    store = {};
+    std::FILE *f = std::fopen(path, "r");
+    if (!f) return;
+    char buf[4096]{};
+    std::size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
+    std::fclose(f);
+    if (n == 0) return;
+
+    const char *p = buf;
+    while (store.count < YTM_MAX_EQ_PROFILES && (p = std::strchr(p, '{')) != nullptr) {
+        const char *end = std::strchr(p, '}');
+        if (!end) break;
+        std::size_t obj_len = static_cast<std::size_t>(end - p + 1);
+        if (obj_len >= 256) { p = end + 1; continue; }
+        char obj[256];
+        std::memcpy(obj, p, obj_len);
+        obj[obj_len] = '\0';
+        char raw_name[40]{}, clean_name[25]{};
+        float eq[YTM_EQ_BANDS]{};
+        if (json_get_str(obj, "name", raw_name, sizeof(raw_name)) &&
+            sanitize_profile_name(raw_name, clean_name) &&
+            json_get_float_array(obj, "eq", eq, YTM_EQ_BANDS)) {
+            std::memcpy(store.items[store.count].name, clean_name, sizeof(clean_name));
+            std::memcpy(store.items[store.count].eq_db, eq, sizeof(eq));
+            ++store.count;
+        }
+        p = end + 1;
     }
-    (void)chmod(tmp_path, 0600);
-    if (rename(tmp_path, path) != 0) {
-        (void)unlink(tmp_path);
-        return false;
+}
+
+inline void serialize_eq_profiles(const YtmEqProfileStore &store, char *out, std::size_t cap) {
+    std::size_t off = 0;
+    off += static_cast<std::size_t>(std::snprintf(out + off, cap - off, "{\"profiles\":["));
+    for (int i = 0; i < store.count && off + 180 < cap; ++i) {
+        char eq_json[128];
+        format_eq_json(store.items[i].eq_db, eq_json, sizeof(eq_json));
+        off += static_cast<std::size_t>(std::snprintf(
+            out + off, cap - off, "%s{\"name\":\"%s\",\"eq\":%s}",
+            i ? "," : "", store.items[i].name, eq_json));
     }
-    (void)chmod(path, 0600);
-    return true;
+    if (off + 4 < cap) std::snprintf(out + off, cap - off, "]}");
+}
+
+inline bool save_eq_profiles(const char *path, const YtmEqProfileStore &store) {
+    char buf[4096];
+    serialize_eq_profiles(store, buf, sizeof(buf));
+    return write_atomic_0600(path, buf, std::strlen(buf));
 }
 
 } // namespace ytm_cfg

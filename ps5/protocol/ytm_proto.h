@@ -29,6 +29,7 @@
 #define YTM_DAEMON_LOG_PREV   "/data/ytm-stream/ytm-daemon.log.1"
 #define YTM_DAEMON_LOCK       "/data/ytm-stream/ytm-daemon.lock"
 #define YTM_CONFIG_FILE       "/data/ytm-stream/config.json"
+#define YTM_EQ_PROFILES_FILE  "/data/ytm-stream/eq-profiles.json"
 #define YTM_TLS_CERT_FILE     "/data/ytm-stream/tls-cert.pem"
 #define YTM_TLS_KEY_FILE      "/data/ytm-stream/tls-key.pem"
 #define YTM_LOG_MAX_BYTES     (512u * 1024u)

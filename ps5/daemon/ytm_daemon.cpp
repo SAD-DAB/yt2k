@@ -316,6 +316,7 @@ struct DaemonState {
     char sender_ip[40]{};
 
     YtmPersistentConfig pcfg{};
+    YtmEqProfileStore eq_profiles{};
     std::uint8_t ipc_key[YTM_TOKEN_SIZE]{};
     bool has_allowed_ip = false;
     std::uint32_t allowed_ip_nbo = 0;
@@ -439,7 +440,10 @@ struct DaemonState {
     }
 
     void apply_dsp_from_cfg() {
-        ytm_dsp_settings s{pcfg.volume_pct, pcfg.muted, pcfg.bass_db, pcfg.mid_db, pcfg.treble_db};
+        ytm_dsp_settings s{};
+        s.volume_pct = pcfg.volume_pct;
+        s.muted = pcfg.muted;
+        std::memcpy(s.eq_db, pcfg.eq_db, sizeof(s.eq_db));
         ytm_dsp_apply_settings(&dsp, &s);
     }
 
@@ -452,7 +456,7 @@ struct DaemonState {
                 sender_kind, q_ms, w_queued_frames, total_und, total_ovf,
                 jb.slipped_frames, jb.step_q16,
                 pcfg.volume_pct, pcfg.muted ? "M" : "",
-                double(pcfg.bass_db), double(pcfg.mid_db), double(pcfg.treble_db),
+                double(pcfg.eq_db[1]), double(pcfg.eq_db[5]), double(pcfg.eq_db[8]),
                 reported_worker_state(), w_grains);
 
         if (c_authed && c_fd >= 0) {
@@ -483,13 +487,15 @@ void web_fill_status(void *ctx, char *out, std::size_t cap, bool authed) {
     std::uint32_t q_ms = (d->jb.count * 1000u) / YTM_SAMPLE_RATE;
     std::uint64_t up_s = (now_ms() - d->start_ms) / 1000ULL;
     long ppm = static_cast<long>(((static_cast<double>(d->jb.step_q16) / 65536.0) - 1.0) * 1000000.0);
+    char eq_json[128];
+    ytm_cfg::format_eq_json(d->pcfg.eq_db, eq_json, sizeof(eq_json));
     std::snprintf(
         out, cap,
         "{\"authed\":true,\"auth_required\":%s,\"tcp_auth_required\":%s,\"uptime_s\":%llu,\"q_ms\":%u,\"target_ms\":%u,\"prime_ms\":%u,"
         "\"w_q_frames\":%u,\"underruns\":%u,\"overflows\":%u,\"slipped\":%u,"
         "\"ratio_q16\":%u,\"ppm\":%ld,\"w_state\":%u,\"audio_errs\":%u,"
         "\"sender_active\":%s,\"sender_kind\":\"%s\","
-        "\"volume_pct\":%d,\"muted\":%s,\"bass_db\":%.2f,\"mid_db\":%.2f,\"treble_db\":%.2f,"
+        "\"volume_pct\":%d,\"muted\":%s,\"eq\":%s,"
         "\"peak_l\":%.4f,\"peak_r\":%.4f,\"rms_l\":%.4f,\"rms_r\":%.4f,"
         "\"stream_port\":%u,\"web_port\":%u,\"allowed_sender_ip\":\"%s\"}",
         d->pcfg.web_auth ? "true" : "false",
@@ -500,7 +506,7 @@ void web_fill_status(void *ctx, char *out, std::size_t cap, bool authed) {
         d->jb.slipped_frames, d->jb.step_q16, ppm, d->reported_worker_state(), d->w_audio_errors,
         d->has_active_sender() ? "true" : "false", d->sender_kind,
         d->pcfg.volume_pct, d->pcfg.muted ? "true" : "false",
-        double(d->pcfg.bass_db), double(d->pcfg.mid_db), double(d->pcfg.treble_db),
+        eq_json,
         double(d->last_meter.peak_l), double(d->last_meter.peak_r),
         double(d->last_meter.rms_l), double(d->last_meter.rms_r),
         unsigned(d->pcfg.stream_port), unsigned(d->pcfg.web_port),
@@ -508,7 +514,7 @@ void web_fill_status(void *ctx, char *out, std::size_t cap, bool authed) {
 }
 
 bool web_set_audio(void *ctx, int has_vol, int vol, int has_mute, int mute,
-                   int has_b, float b, int has_m, float m, int has_t, float t) {
+                   int has_eq, const float eq[YTM_EQ_BANDS]) {
     auto *d = static_cast<DaemonState *>(ctx);
     if (has_vol) {
         if (vol < 0) vol = 0;
@@ -516,12 +522,65 @@ bool web_set_audio(void *ctx, int has_vol, int vol, int has_mute, int mute,
         d->pcfg.volume_pct = vol;
     }
     if (has_mute) d->pcfg.muted = mute ? 1 : 0;
-    if (has_b) d->pcfg.bass_db = ytm_dsp_clampf(b, -12.0f, 12.0f);
-    if (has_m) d->pcfg.mid_db = ytm_dsp_clampf(m, -12.0f, 12.0f);
-    if (has_t) d->pcfg.treble_db = ytm_dsp_clampf(t, -12.0f, 12.0f);
+    if (has_eq == 1) {
+        for (int b = 0; b < YTM_EQ_BANDS; ++b) {
+            d->pcfg.eq_db[b] = ytm_dsp_clampf(eq[b], -12.0f, 12.0f);
+        }
+    } else if (has_eq == 2) {
+        if (eq[0] > 0.5f) d->pcfg.eq_db[1] = ytm_dsp_clampf(eq[1], -12.0f, 12.0f);
+        if (eq[2] > 0.5f) d->pcfg.eq_db[5] = ytm_dsp_clampf(eq[5], -12.0f, 12.0f);
+        if (eq[3] > 0.5f) d->pcfg.eq_db[8] = ytm_dsp_clampf(eq[8], -12.0f, 12.0f);
+    }
     d->apply_dsp_from_cfg();
     (void)ytm_cfg::save_file(YTM_CONFIG_FILE, d->pcfg);
     return true;
+}
+
+void web_fill_profiles(void *ctx, char *out, std::size_t cap) {
+    ytm_cfg::serialize_eq_profiles(static_cast<DaemonState *>(ctx)->eq_profiles, out, cap);
+}
+
+bool web_update_eq_profile(void *ctx, const char *action, const char *raw_name,
+                           const float eq[YTM_EQ_BANDS], char *resp, std::size_t cap) {
+    auto *d = static_cast<DaemonState *>(ctx);
+    char name[25]{};
+    if (!ytm_cfg::sanitize_profile_name(raw_name, name)) {
+        std::snprintf(resp, cap, "{\"error\":\"invalid name (use 1-24 letters, digits, spaces, _-+())\"}");
+        return false;
+    }
+    YtmEqProfileStore &st = d->eq_profiles;
+    int found = -1;
+    for (int i = 0; i < st.count; ++i) {
+        if (strcasecmp(st.items[i].name, name) == 0) { found = i; break; }
+    }
+    if (std::strcmp(action, "save") == 0) {
+        int idx = found;
+        if (idx < 0) {
+            if (st.count >= YTM_MAX_EQ_PROFILES) {
+                std::snprintf(resp, cap, "{\"error\":\"max 12 custom profiles reached\"}");
+                return false;
+            }
+            idx = st.count++;
+        }
+        std::memcpy(st.items[idx].name, name, sizeof(name));
+        for (int b = 0; b < YTM_EQ_BANDS; ++b) st.items[idx].eq_db[b] = ytm_dsp_clampf(eq[b], -12.0f, 12.0f);
+        (void)ytm_cfg::save_eq_profiles(YTM_EQ_PROFILES_FILE, st);
+        ytm_cfg::serialize_eq_profiles(st, resp, cap);
+        return true;
+    }
+    if (std::strcmp(action, "delete") == 0) {
+        if (found < 0) {
+            std::snprintf(resp, cap, "{\"error\":\"profile not found\"}");
+            return false;
+        }
+        for (int i = found; i + 1 < st.count; ++i) st.items[i] = st.items[i + 1];
+        --st.count;
+        (void)ytm_cfg::save_eq_profiles(YTM_EQ_PROFILES_FILE, st);
+        ytm_cfg::serialize_eq_profiles(st, resp, cap);
+        return true;
+    }
+    std::snprintf(resp, cap, "{\"error\":\"unknown action\"}");
+    return false;
 }
 
 bool web_set_latency(void *ctx, const char *preset, long target_ms, long prime_ms) {
@@ -916,6 +975,7 @@ int main() {
     static DaemonState d{};
     d.start_ms = now_ms();
     init_effective_config(d.pcfg);
+    ytm_cfg::load_eq_profiles(YTM_EQ_PROFILES_FILE, d.eq_profiles);
     arc4random_buf(d.ipc_key, YTM_TOKEN_SIZE);
 
     if (d.pcfg.allowed_sender_ip[0] != '\0') {
@@ -1061,6 +1121,8 @@ int main() {
     wcb.ctx = &d;
     wcb.fill_status_json = web_fill_status;
     wcb.set_audio = web_set_audio;
+    wcb.fill_profiles_json = web_fill_profiles;
+    wcb.update_eq_profile = web_update_eq_profile;
     wcb.set_latency = web_set_latency;
     wcb.control = web_control;
     wcb.update_settings = web_update_settings;

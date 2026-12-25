@@ -510,7 +510,17 @@ def test_web_host_sanitize_and_auth_policy() -> None:
     web_h = (ROOT / "ps5" / "web" / "ytm_web.h").read_text(encoding="utf-8")
     assert "int   web_auth = 1;" in cfg_h, "Public repo default must keep web_auth=1"
     assert "if (!origin_ok(hdrs))" in web_h and "MSG_PEEK" in web_h
-    print("[PASS] Web Host sanitization (CRLF/open-redirect guard) & web_auth default=1")
+    assert "YTM_EQ_BANDS" in cfg_h and "/api/eq-profiles" in web_h
+
+    # Mirror sanitize_profile_name() in ps5/daemon/ytm_config.h
+    ok_chars = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 _-+().")
+    def sanitize_profile(raw: str) -> bool:
+        s = raw.strip(" \t\r\n")
+        return 1 <= len(s) <= 24 and all(c in ok_chars for c in s)
+    assert sanitize_profile("Late Night (Bass+)")
+    for bad in ("", "   ", "a" * 25, 'bad"name', "a\\b", "<script>"):
+        assert not sanitize_profile(bad), f"Expected reject for profile {bad!r}"
+    print("[PASS] Web Host/profile sanitization & web_auth default=1 & 10-band EQ API")
 
 
 def main() -> int:

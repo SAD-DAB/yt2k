@@ -66,6 +66,16 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .track.cur{border-color:var(--acc);color:var(--acc)}
 .track span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#1f2937;border:1px solid var(--line);color:var(--text);padding:10px 16px;border-radius:12px;font-size:13px;z-index:50;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+.eq-canvas{width:100%;height:118px;display:block;border-radius:12px;background:#090c12;border:1px solid var(--line);margin-bottom:12px}
+.eq-grid{display:grid;grid-template-columns:repeat(10,minmax(42px,1fr));gap:6px;overflow-x:auto;padding-bottom:4px}
+.eq-band{display:flex;flex-direction:column;align-items:center;gap:4px;background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:8px 2px}
+.eq-band .ev{font-size:11px;color:var(--acc);font-variant-numeric:tabular-nums;font-weight:600;min-height:15px}
+.eq-band .ef{font-size:11px;color:var(--muted);font-weight:600}
+input[type=range].eq-v{writing-mode:vertical-lr;direction:rtl;width:28px;height:132px;margin:2px 0;padding:0;accent-color:var(--acc);cursor:pointer}
+.prof-chip{display:inline-flex;align-items:center;border-radius:999px;border:1px solid var(--line);background:var(--card2);overflow:hidden}
+.prof-chip button{min-height:34px;border:0;border-radius:0;background:transparent;padding:0 10px;font-size:12px}
+.prof-chip button.del{color:var(--bad);padding:0 9px;border-left:1px solid var(--line)}
+.prof-chip button:hover{background:#222c40}
 .hidden{display:none!important}
 .loginbox{max-width:380px;margin:10vh auto;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:24px}
 dialog{background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:16px;padding:20px;max-width:360px;width:calc(100% - 32px)}
@@ -124,31 +134,22 @@ label.chk{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:va
       </div>
     </section>
 
-    <section class="card" aria-label="Volume and EQ">
-      <h2>Volume &amp; 3-Band EQ</h2>
+    <section class="card" aria-label="Volume">
+      <h2>Volume</h2>
       <div class="srow">
-        <div class="slabel"><label for="vol">Volume</label><span id="volVal">100%</span></div>
+        <div class="slabel"><label for="vol">Master Gain</label><span id="volVal">100%</span></div>
         <input id="vol" type="range" min="0" max="150" step="1" value="100">
-        <div class="chips"><button id="muteBtn" aria-pressed="false">Mute</button></div>
+        <div class="chips" id="volPresets">
+          <button id="muteBtn" aria-pressed="false">Mute</button>
+          <button data-vol="25">25%</button>
+          <button data-vol="50">50%</button>
+          <button data-vol="75">75%</button>
+          <button data-vol="100">100%</button>
+          <button data-vol="125">125%</button>
+          <button data-vol="150">150%</button>
+        </div>
       </div>
-      <div class="srow">
-        <div class="slabel"><label for="eqB">Bass (100 Hz)</label><span id="eqBVal">0.0 dB</span></div>
-        <input id="eqB" type="range" min="-12" max="12" step="0.5" value="0">
-      </div>
-      <div class="srow">
-        <div class="slabel"><label for="eqM">Mid (1 kHz)</label><span id="eqMVal">0.0 dB</span></div>
-        <input id="eqM" type="range" min="-12" max="12" step="0.5" value="0">
-      </div>
-      <div class="srow">
-        <div class="slabel"><label for="eqT">Treble (8 kHz)</label><span id="eqTVal">0.0 dB</span></div>
-        <input id="eqT" type="range" min="-12" max="12" step="0.5" value="0">
-      </div>
-      <div class="chips" id="eqPresets">
-        <button data-eq="0,0,0">Flat</button>
-        <button data-eq="6,0,1">Bass Boost</button>
-        <button data-eq="-1,4,2">Vocal</button>
-        <button data-eq="-4,-1,-3">Night</button>
-      </div>
+      <p class="hint">Soft limiter above ±0.92 keeps boosted audio clip-free.</p>
     </section>
 
     <section class="card" aria-label="Latency and quick controls">
@@ -167,6 +168,29 @@ label.chk{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:va
         <button id="btnShut" class="danger">Shutdown Daemon</button>
       </div>
       <p class="hint">TCP sender port: <code id="infoPorts">—</code></p>
+    </section>
+
+    <section class="card wide" aria-label="10-Band Graphic Equalizer">
+      <div class="row" style="margin-bottom:10px">
+        <h2 style="margin:0">10-Band Graphic EQ &amp; Profiles</h2>
+        <span class="sub">31 Hz – 16 kHz (±12 dB) · saved on PS5</span>
+      </div>
+      <canvas id="eqCurve" class="eq-canvas" width="900" height="118" aria-label="EQ frequency response curve"></canvas>
+      <div id="eqGrid" class="eq-grid"></div>
+      <div class="chips" id="eqPresets" style="margin-top:12px">
+        <button data-eq="0,0,0,0,0,0,0,0,0,0">Flat</button>
+        <button data-eq="6,5,3,1,0,0,0,0.5,1,1">Bass Boost</button>
+        <button data-eq="-2,-1,0,1,3,4,3,2,1,0">Vocal</button>
+        <button data-eq="-5,-4,-3,-1,-1,-1,-1,-2,-3,-4">Night</button>
+        <button data-eq="4,3,1,-1,-1,0,2,3,3,2">Rock</button>
+        <button data-eq="5,4,1,-1,-2,0,1,3,4,4">Electronic</button>
+        <button data-eq="0,0,0,0,0,-1,-2,-4,-5,-6">Treble Cut</button>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <input id="profName" type="text" maxlength="24" placeholder="Custom profile name (e.g. Late Night)" style="flex:1;min-width:180px">
+        <button id="btnSaveProf" class="primary">Save Profile</button>
+      </div>
+      <div id="customProfiles" class="chips" style="margin-top:8px"></div>
     </section>
 
     <section class="card wide" aria-label="Stream from browser">
@@ -271,7 +295,105 @@ label.chk{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:va
     return h ? `${h}h ${m}m` : m ? `${m}m ${sec}s` : `${sec}s`;
   }
 
-  let muted = false, dragging = new Set(), audioTimer = null, pollTimer = null, lastAudioEdit = 0;
+  const EQ_FREQS = [31.25, 62.5, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+  const EQ_LABELS = ['31', '62', '125', '250', '500', '1k', '2k', '4k', '8k', '16k'];
+  const eqVals = new Array(10).fill(0);
+  const eqSliders = [], eqReadouts = [];
+  let muted = false, dragging = new Set(), audioTimer = null, pollTimer = null, lastAudioEdit = 0, profilesLoaded = false;
+
+  /* Build 10-band graphic EQ sliders */
+  const eqGrid = $('eqGrid');
+  EQ_LABELS.forEach((lbl, i) => {
+    const cell = document.createElement('div'); cell.className = 'eq-band';
+    const valEl = document.createElement('span'); valEl.className = 'ev'; valEl.textContent = '0.0';
+    const sl = document.createElement('input');
+    sl.type = 'range'; sl.min = '-12'; sl.max = '12'; sl.step = '0.5'; sl.value = '0';
+    sl.className = 'eq-v'; sl.setAttribute('aria-label', lbl + ' Hz EQ');
+    const fl = document.createElement('span'); fl.className = 'ef'; fl.textContent = lbl;
+    sl.addEventListener('pointerdown', () => dragging.add('eq' + i));
+    sl.addEventListener('pointerup', () => dragging.delete('eq' + i));
+    sl.addEventListener('pointercancel', () => dragging.delete('eq' + i));
+    sl.addEventListener('input', () => {
+      eqVals[i] = Number(sl.value);
+      valEl.textContent = (eqVals[i] > 0 ? '+' : '') + eqVals[i].toFixed(1);
+      drawEqCurve();
+      sendAudio();
+    });
+    cell.append(valEl, sl, fl); eqGrid.appendChild(cell);
+    eqSliders.push(sl); eqReadouts.push(valEl);
+  });
+
+  function biquadCoeffs(i, gainDb, fs = 48000) {
+    if (Math.abs(gainDb) < 0.05) return null;
+    const fc = EQ_FREQS[i], A = Math.pow(10, gainDb / 40), w0 = 2 * Math.PI * fc / fs;
+    const c = Math.cos(w0), s = Math.sin(w0);
+    if (i === 0) {
+      const a = s / (2 * 0.70710678), sq = 2 * Math.sqrt(A) * a, a0 = (A + 1) + (A - 1) * c + sq;
+      return [(A*((A+1)-(A-1)*c+sq))/a0, (2*A*((A-1)-(A+1)*c))/a0, (A*((A+1)-(A-1)*c-sq))/a0, (-2*((A-1)+(A+1)*c))/a0, ((A+1)+(A-1)*c-sq)/a0];
+    }
+    if (i === 9) {
+      const a = s / (2 * 0.70710678), sq = 2 * Math.sqrt(A) * a, a0 = (A + 1) - (A - 1) * c + sq;
+      return [(A*((A+1)+(A-1)*c+sq))/a0, (-2*A*((A-1)+(A+1)*c))/a0, (A*((A+1)+(A-1)*c-sq))/a0, (2*((A-1)-(A+1)*c))/a0, ((A+1)-(A-1)*c-sq)/a0];
+    }
+    const a = s / (2 * 1.41421356), a0 = 1 + a / A;
+    return [(1+a*A)/a0, (-2*c)/a0, (1-a*A)/a0, (-2*c)/a0, (1-a/A)/a0];
+  }
+
+  function drawEqCurve() {
+    const cv = $('eqCurve');
+    const ctx = cv.getContext('2d');
+    const w = cv.width, h = cv.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(142,155,179,.16)'; ctx.lineWidth = 1;
+    [-12, -6, 0, 6, 12].forEach(db => {
+      const y = h / 2 - (db / 15) * (h / 2);
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+      if (db === 0) { ctx.strokeStyle = 'rgba(142,155,179,.38)'; ctx.stroke(); ctx.strokeStyle = 'rgba(142,155,179,.16)'; }
+    });
+    const coeffs = eqVals.map((g, i) => biquadCoeffs(i, g));
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, 'rgba(34,211,238,.30)'); grad.addColorStop(0.5, 'rgba(34,211,238,.06)'); grad.addColorStop(1, 'rgba(16,185,129,.22)');
+    ctx.beginPath();
+    const pts = [];
+    for (let x = 0; x <= w; x += 4) {
+      const f = 20 * Math.pow(1000, x / w);
+      const w1 = 2 * Math.PI * f / 48000, cw1 = Math.cos(-w1), sw1 = Math.sin(-w1), cw2 = Math.cos(-2*w1), sw2 = Math.sin(-2*w1);
+      let db = 0;
+      for (const cf of coeffs) {
+        if (!cf) continue;
+        const nr = cf[0] + cf[1]*cw1 + cf[2]*cw2, ni = cf[1]*sw1 + cf[2]*sw2;
+        const dr = 1 + cf[3]*cw1 + cf[4]*cw2, di = cf[3]*sw1 + cf[4]*sw2;
+        db += 10 * Math.log10((nr*nr + ni*ni) / (dr*dr + di*di));
+      }
+      const y = Math.max(2, Math.min(h - 2, h / 2 - (db / 15) * (h / 2)));
+      pts.push([x, y]);
+      if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = '#22d3ee'; ctx.lineWidth = 2.5; ctx.stroke();
+    ctx.lineTo(w, h / 2); ctx.lineTo(0, h / 2); ctx.closePath();
+    ctx.fillStyle = grad; ctx.fill();
+  }
+
+  function applyEqUi(arr, push) {
+    for (let i = 0; i < 10; i++) {
+      const v = Math.max(-12, Math.min(12, Number(arr[i] || 0)));
+      eqVals[i] = v;
+      eqSliders[i].value = v;
+      eqReadouts[i].textContent = (v > 0 ? '+' : '') + v.toFixed(1);
+    }
+    drawEqCurve();
+    if (push) sendAudio();
+  }
+
+  function renderVolPills(volPct) {
+    $('muteBtn').classList.toggle('active', muted);
+    $('muteBtn').setAttribute('aria-pressed', String(muted));
+    $('muteBtn').textContent = muted ? 'Muted' : 'Mute';
+    document.querySelectorAll('#volPresets button[data-vol]').forEach(b => {
+      b.classList.toggle('active', !muted && Number(b.dataset.vol) === Number(volPct));
+    });
+  }
+
   function sendAudio() {
     lastAudioEdit = Date.now();
     clearTimeout(audioTimer);
@@ -279,38 +401,67 @@ label.chk{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:va
       api('/api/audio', {
         volume_pct: Number($('vol').value),
         muted,
-        bass_db: Number($('eqB').value),
-        mid_db: Number($('eqM').value),
-        treble_db: Number($('eqT').value),
+        eq: eqVals.slice(),
       }).catch(e => toast(e.message));
     }, 55);
   }
-  ['vol','eqB','eqM','eqT'].forEach(id => {
-    const el = $(id);
-    el.addEventListener('pointerdown', () => dragging.add(id));
-    el.addEventListener('pointerup', () => dragging.delete(id));
-    el.addEventListener('pointercancel', () => dragging.delete(id));
-    el.addEventListener('input', () => {
-      if (id === 'vol') $('volVal').textContent = el.value + '%';
-      else $(id + 'Val').textContent = Number(el.value).toFixed(1) + ' dB';
-      sendAudio();
-    });
-  });
-  $('muteBtn').onclick = () => {
-    muted = !muted;
-    $('muteBtn').classList.toggle('active', muted);
-    $('muteBtn').setAttribute('aria-pressed', String(muted));
-    $('muteBtn').textContent = muted ? 'Muted' : 'Mute';
+  $('vol').addEventListener('pointerdown', () => dragging.add('vol'));
+  $('vol').addEventListener('pointerup', () => dragging.delete('vol'));
+  $('vol').addEventListener('pointercancel', () => dragging.delete('vol'));
+  $('vol').addEventListener('input', () => {
+    const v = Number($('vol').value);
+    $('volVal').textContent = v + '%';
+    if (muted && v > 0) muted = false;
+    renderVolPills(v);
     sendAudio();
-  };
+  });
+  $('volPresets').addEventListener('click', e => {
+    const btn = e.target.closest('button'); if (!btn) return;
+    if (btn.id === 'muteBtn') {
+      muted = !muted;
+      renderVolPills(Number($('vol').value));
+      sendAudio();
+      return;
+    }
+    if (btn.dataset.vol !== undefined) {
+      const v = Number(btn.dataset.vol);
+      muted = false;
+      $('vol').value = v;
+      $('volVal').textContent = v + '%';
+      renderVolPills(v);
+      sendAudio();
+    }
+  });
   $('eqPresets').addEventListener('click', e => {
     const btn = e.target.closest('button[data-eq]'); if (!btn) return;
-    const [b,m,t] = btn.dataset.eq.split(',').map(Number);
-    $('eqB').value = b; $('eqBVal').textContent = b.toFixed(1) + ' dB';
-    $('eqM').value = m; $('eqMVal').textContent = m.toFixed(1) + ' dB';
-    $('eqT').value = t; $('eqTVal').textContent = t.toFixed(1) + ' dB';
-    sendAudio();
+    applyEqUi(btn.dataset.eq.split(',').map(Number), true);
   });
+
+  function renderProfiles(list) {
+    const box = $('customProfiles'); box.textContent = '';
+    (list || []).forEach(p => {
+      const chip = document.createElement('span'); chip.className = 'prof-chip';
+      const applyBtn = document.createElement('button'); applyBtn.textContent = p.name;
+      applyBtn.onclick = () => { applyEqUi(p.eq, true); toast('Applied: ' + p.name); };
+      const delBtn = document.createElement('button'); delBtn.className = 'del'; delBtn.textContent = '×';
+      delBtn.setAttribute('aria-label', 'Delete ' + p.name);
+      delBtn.onclick = () => api('/api/eq-profiles', { action: 'delete', name: p.name })
+        .then(d => { renderProfiles(d.profiles); toast('Deleted: ' + p.name); })
+        .catch(e => toast(e.message));
+      chip.append(applyBtn, delBtn); box.appendChild(chip);
+    });
+  }
+  function loadProfiles() {
+    api('/api/eq-profiles').then(d => { profilesLoaded = true; renderProfiles(d.profiles); }).catch(() => {});
+  }
+  $('btnSaveProf').onclick = () => {
+    const name = $('profName').value.trim();
+    if (!name) return toast('Enter a profile name');
+    api('/api/eq-profiles', { action: 'save', name, eq: eqVals.slice() })
+      .then(d => { $('profName').value = ''; renderProfiles(d.profiles); toast('Saved profile: ' + name); })
+      .catch(e => toast(e.message));
+  };
+  drawEqCurve();
   $('latPresets').addEventListener('click', e => {
     const btn = e.target.closest('button[data-lat]'); if (!btn) return;
     api('/api/latency', { preset: btn.dataset.lat }).then(() => toast('Latency preset updated')).catch(err => toast(err.message));
@@ -360,8 +511,9 @@ label.chk{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:va
     clearTimeout(pollTimer);
     try {
       const s = await api('/api/status');
-      if (!s.authed) { showLogin(); return; }
+      if (!s.authed) { profilesLoaded = false; showLogin(); return; }
       showApp();
+      if (!profilesLoaded) loadProfiles();
       const reqAuth = s.auth_required !== false;
       $('logoutBtn').classList.toggle('hidden', !reqAuth);
       $('openPill').classList.toggle('hidden', reqAuth);
@@ -383,12 +535,22 @@ label.chk{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:va
       if (!localHold) {
         if (!dragging.has('vol')) { $('vol').value = s.volume_pct; $('volVal').textContent = s.volume_pct + '%'; }
         muted = !!s.muted;
-        $('muteBtn').classList.toggle('active', muted);
-        $('muteBtn').setAttribute('aria-pressed', String(muted));
-        $('muteBtn').textContent = muted ? 'Muted' : 'Mute';
-        if (!dragging.has('eqB')) { $('eqB').value = s.bass_db; $('eqBVal').textContent = Number(s.bass_db).toFixed(1) + ' dB'; }
-        if (!dragging.has('eqM')) { $('eqM').value = s.mid_db; $('eqMVal').textContent = Number(s.mid_db).toFixed(1) + ' dB'; }
-        if (!dragging.has('eqT')) { $('eqT').value = s.treble_db; $('eqTVal').textContent = Number(s.treble_db).toFixed(1) + ' dB'; }
+        renderVolPills(s.volume_pct);
+        if (Array.isArray(s.eq) && s.eq.length === 10) {
+          let changed = false;
+          for (let i = 0; i < 10; i++) {
+            if (!dragging.has('eq' + i)) {
+              const nv = Number(s.eq[i] || 0);
+              if (Math.abs(nv - eqVals[i]) > 0.01) {
+                eqVals[i] = nv;
+                eqSliders[i].value = nv;
+                eqReadouts[i].textContent = (nv > 0 ? '+' : '') + nv.toFixed(1);
+                changed = true;
+              }
+            }
+          }
+          if (changed) drawEqCurve();
+        }
       }
       if (document.activeElement !== $('allowIp')) $('allowIp').value = s.allowed_sender_ip || '';
       $('mPeakL').style.transform = `scaleX(${Math.min(1, s.peak_l)})`;

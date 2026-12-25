@@ -10,7 +10,7 @@
 
 - **Background PS5 Audio (Zero USB, Zero Extra Hardware):** Keeps streaming over active games via a tiny `~7.9 KB` `SceShellUI` loopback worker (`ytm_worker.elf`) with zero file I/O, zero Mono, and zero hardcoded music-service offsets.
 - **Embedded HTTPS/WSS Web UI (`:9248`):** Payload Manager-style dashboard hosted directly on the PS5 using an on-device self-signed ECDSA P-256 cert (`mbedtls-3.6.8`) with automatic `http:// -> https://` `301` redirects.
-- **Live Daemon-Side DSP (never inside `SceShellUI`):** Smooth `0–150%` volume + Mute ramp, 3-band RBJ biquad EQ (`±12 dB` with `Flat` / `Bass Boost` / `Vocal` / `Night` presets), soft limiter (`±0.92` knee), live L/R Peak/RMS meters, and 4 live latency presets (`Low 600` / `Tight 1100` default / `Balanced 1600` / `Safe 2500 ms`).
+- **Live Daemon-Side DSP (never inside `SceShellUI`):** Smooth `0–150%` volume slider + one-tap volume pills (`25 / 50 / 75 / 100 / 125 / 150%` + `Mute`), **10-band ISO graphic EQ** (`31 Hz–16 kHz`, `±12 dB`) with live frequency-response curve preview, 7 built-in presets, **custom EQ profiles saved on PS5** (`/data/ytm-stream/eq-profiles.json`, synced across PC & phone), soft limiter (`±0.92` knee), live L/R Peak/RMS meters, and 4 live latency presets (`Low 600` / `Tight 1100` default / `Balanced 1600` / `Safe 2500 ms`).
 - **3 Ways to Send Audio (PC + Android + Browser):**
   - **Portable Windows Tray App (`yt2k-sender.exe`):** Single-file `.exe` with zero Python/pip/DLL requirements, runs silently in the system tray (no terminal window, zero Chrome throttling).
   - **Zero-Install Browser Streaming:** PC live tab/system audio via `getDisplayMedia` (`AudioWorklet -> MessageChannel -> Web Worker`, zero Chrome flags) + PC & mobile local audio file player (`<input type="file">`).
@@ -49,7 +49,7 @@ Senders (single active slot — latest connection cleanly ends the previous send
 PS5 external daemon: ytm-stream.elf
   ├── /data/ytm-stream/config.json (0600), tls-{cert,key}.pem (0600), 512 KB rotating log (0600)
   ├── 4000 ms jitter buffer (default Tight 1100 ms / 1050 ms prime) + ±1200 ppm drift trim
-  ├── Float32 DSP: 3-band EQ, 0–150% volume/mute ramp, ±0.92 soft limiter, Peak/RMS meters
+  ├── Float32 DSP: 10-band EQ + custom profiles, 0–150% volume/pills/mute, ±0.92 limiter, meters
   └── 127.0.0.1 ephemeral port (per-launch random 32-byte key)
         └── Tiny injected SceShellUI worker: ytm_worker.elf (~7.9 KB)
               ├── Zero file I/O, zero Mono, zero UI hooks
@@ -103,7 +103,7 @@ py -3.12 -m venv .venv
 - Right-click the tray icon to:
   - View live status (`buf ms`, `ppm` drift, `und` underruns)
   - **Start / Stop Streaming** or **Flush / Reset**
-  - **Open Web UI** (live Volume, Mute, 3-band EQ, Latency presets)
+  - **Open Web UI** (live Volume/pills, 10-band EQ + custom profiles, Latency presets)
   - **Settings…** or **Exit** (cleanly stops streaming without shutting down the PS5 daemon)
 
 ### Option B — PC Browser Live Audio (Zero Install)
@@ -113,7 +113,7 @@ py -3.12 -m venv .venv
 
 ### Option C — Android App (Direct Phone -> PS5, No PC)
 - Open `yt2k` on your phone, tap **Start Streaming**, approve the permissions + screen/audio capture prompt, then play **YouTube ReVanced** (or test stock YouTube / YT Music).
-- Tap **Open Web UI** inside the app for live Volume, Mute, 3-band EQ, and Latency presets.
+- Tap **Open Web UI** inside the app for live Volume/pills, 10-band EQ + custom profiles, and Latency presets.
 - Stop anytime from the app or the persistent notification **Stop** button.
 
 ### Option D — Local Audio Files (PC & Phone Browser)
@@ -161,7 +161,7 @@ py -3.12 tools/control_stream.py status|reset|stop|shutdown
 │   └── android-architecture.md         # v2.1 Android APK specification
 ├── ps5/
 │   ├── protocol/                       # Shared wire header (ytm_proto.h) & jitter buffer
-│   ├── dsp/                            # Float32 RBJ biquad EQ, gain ramp, limiter, meters
+│   ├── dsp/                            # Float32 10-band RBJ biquad EQ, gain ramp, limiter, meters
 │   ├── tls/                            # mbedTLS 3.6.8 config & ECDSA P-256 cert manager
 │   ├── web/                            # HTTPS/1.1 + WS server (ytm_web.h) & SPA (index.html)
 │   ├── worker/                         # Freestanding SceShellUI loopback audio sink (C)
