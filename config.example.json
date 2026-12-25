@@ -1,0 +1,13 @@
+{
+  "ps5_host": "REPLACE_WITH_PS5_LAN_OR_TAILSCALE_IP",
+  "elfldr_port": 9021,
+  "stream_port": 9246,
+  "auth_token": "REPLACE_WITH_64_HEX_CHARS_RANDOM_TOKEN",
+  "target_buffer_ms": 1500,
+  "prime_buffer_ms": 1000,
+  "allowed_sender_ip": "",
+  "sample_rate": 48000,
+  "channels": 2,
+  "chunk_frames": 1024,
+  "wasapi_device_index": null
+}

@@ -1,0 +1,33 @@
+# Local-only tooling, secrets, and runtime config (NEVER commit)
+.local-tools/
+.venv/
+config.local.json
+*.local.json
+*.key
+*.log
+klog*.txt
+klog*.log
+dumps/
+
+# Build outputs & binaries
+build/
+dist/
+*.elf
+*.o
+*.a
+*.so
+*.prx
+*.bin
+*.bak
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# OS / Editor
+Thumbs.db
+Desktop.ini
+.DS_Store
+.vscode/
+.idea/
