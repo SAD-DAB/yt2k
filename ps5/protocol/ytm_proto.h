@@ -19,15 +19,21 @@
 #define YTM_BYTES_PER_FRAME   4u
 #define YTM_AUDIO_GRAIN       256u
 #define YTM_DEFAULT_PORT      9246u
+#define YTM_DEFAULT_WEB_PORT  9248u
 
-#define YTM_DAEMON_CFG_MAGIC  0x59544D4441454D31ULL /* "YTMDAEM1" */
+#define YTM_DAEMON_CFG_MAGIC  0x59544D4441454D32ULL /* "YTMDAEM2" */
 #define YTM_WORKER_CFG_MAGIC  0x59544D574F524B31ULL /* "YTMWORK1" */
 
 #define YTM_LOG_DIR           "/data/ytm-stream"
 #define YTM_DAEMON_LOG        "/data/ytm-stream/ytm-daemon.log"
+#define YTM_DAEMON_LOG_PREV   "/data/ytm-stream/ytm-daemon.log.1"
 #define YTM_DAEMON_LOCK       "/data/ytm-stream/ytm-daemon.lock"
-#define YTM_DEFAULT_TARGET_MS 1500u
-#define YTM_DEFAULT_PRIME_MS  1000u
+#define YTM_CONFIG_FILE       "/data/ytm-stream/config.json"
+#define YTM_TLS_CERT_FILE     "/data/ytm-stream/tls-cert.pem"
+#define YTM_TLS_KEY_FILE      "/data/ytm-stream/tls-key.pem"
+#define YTM_LOG_MAX_BYTES     (512u * 1024u)
+#define YTM_DEFAULT_TARGET_MS 1100u
+#define YTM_DEFAULT_PRIME_MS  1050u
 #define YTM_JITTER_CAP_MS     4000u
 
 /* Worker local ring buffer (inside SceShellUI): 200 ms cap, 100 ms target fill. */
@@ -59,8 +65,10 @@ enum ytm_msg_type {
     YTM_WMSG_PING   = 0x19, /* D->W: 0 B */
 };
 
+#define YTM_HELLO_TAKEOVER    0x0001u
 #define YTM_PCM_FLAG_SILENCE  0x0001u
 #define YTM_STOP_SHUTDOWN     0x0001u
+#define YTM_STOP_PREEMPTED    0x0002u /* daemon -> kicked sender: replaced by newer connection */
 #define YTM_PLAY_ENABLE       0x0001u
 
 enum ytm_ack_status {
@@ -78,16 +86,17 @@ enum ytm_worker_state {
     YTM_WSTATE_ERROR        = 3,
 };
 
-/* Patched in-memory by tools/deploy_stream.py from config.local.json. */
+/* Patched in-memory by tools/deploy_stream.py from config.local.json (v2). */
 struct YtmDaemonConfig {
     uint64_t magic;
     uint32_t version;
     uint16_t stream_port;
-    uint16_t reserved;
+    uint16_t web_port;
     uint32_t target_buffer_ms;
     uint32_t prime_buffer_ms;
     uint8_t  auth_token[YTM_TOKEN_SIZE];
     char     allowed_sender_ip[64];
+    char     web_pin[24];
 };
 
 /* Patched in-memory by ytm_daemon before injecting ytm_worker.elf into SceShellUI. */

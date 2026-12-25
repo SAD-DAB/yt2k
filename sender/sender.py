@@ -268,7 +268,7 @@ def run_sender(
                 sock.settimeout(5.0)
 
                 hello = struct.pack("<HHII32s", PROTO_VER, CHANNELS, SAMPLE_RATE, FMT_S16LE, token)
-                sock.sendall(pack_frame(MSG_HELLO, 0, hello))
+                sock.sendall(pack_frame(MSG_HELLO, 1, hello))
                 mtype, _flags, payload = recv_frame(sock)
                 if mtype != MSG_ACK or len(payload) != 8:
                     raise ConnectionError(f"bad ACK frame type={mtype} len={len(payload)}")
@@ -283,16 +283,22 @@ def run_sender(
                     capture.converter.reset()
 
                 rx_err: collections.deque[BaseException] = collections.deque(maxlen=1)
+                preempted = threading.Event()
 
                 def _rx_loop() -> None:
                     sock.settimeout(2.0)
                     while not rx_stop.is_set() and not stop_event.is_set():
                         try:
-                            mt, _fl, pl = recv_frame(sock)
+                            mt, fl, pl = recv_frame(sock)
                         except socket.timeout:
                             continue
                         except BaseException as exc:
                             rx_err.append(exc)
+                            rx_stop.set()
+                            return
+                        if mt == MSG_STOP and (fl & 2):
+                            print("[sender] Taken over by another device — stopping cleanly.")
+                            preempted.set()
                             rx_stop.set()
                             return
                         if mt == MSG_PONG and len(pl) == 8:
@@ -368,6 +374,8 @@ def run_sender(
                         pass
                 rx_stop.set()
                 rx_thread.join(timeout=1.0)
+                if preempted.is_set():
+                    return 0
                 if rx_err and not stop_event.is_set():
                     raise rx_err[0]
             except PermissionError as exc:

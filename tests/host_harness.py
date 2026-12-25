@@ -104,14 +104,14 @@ class MockJitterBuffer:
                 wanted = 65536 + (mag * 66) // (normal_hi - deadband)
             else:
                 extra = min(24000, mag - (normal_hi - deadband))
-                wanted = 65536 + 66 + (extra * (524 - 66)) // 24000
+                wanted = 65536 + 66 + (extra * (79 - 66)) // 24000
         elif err < -deadband:
             mag = (-err) - deadband
             if mag <= normal_hi - deadband:
                 wanted = 65536 - (mag * 66) // (normal_hi - deadband)
             else:
                 extra = min(24000, mag - (normal_hi - deadband))
-                wanted = 65536 - 66 - (extra * (524 - 66)) // 24000
+                wanted = 65536 - 66 - (extra * (79 - 66)) // 24000
         diff = wanted - self.step_q16
         if diff > 0:
             cur = self.step_q16 + (diff + 3) // 4
@@ -119,7 +119,7 @@ class MockJitterBuffer:
             cur = self.step_q16 - ((-diff) + 3) // 4
         else:
             cur = self.step_q16
-        self.step_q16 = max(64880, min(66191, cur))
+        self.step_q16 = max(65457, min(65615, cur))
         return self.step_q16
 
 
@@ -441,22 +441,83 @@ def test_sender_reconnect_and_pause() -> None:
 
 def test_simulated_pause_65s() -> None:
     """Fast-forward 65 s pause/silence + resume through MockJitterBuffer."""
-    jb = MockJitterBuffer(target_ms=1500, prime_ms=1000)
-    for _ in range(75):
+    jb = MockJitterBuffer(target_ms=1100, prime_ms=1050)
+    for _ in range(55):
         jb.push(1024)
-    # 65 s of paced silence (1024 frames in, 1024 frames out every chunk)
     for _ in range((65 * SAMPLE_RATE) // 1024):
         jb.push(1024)
         jb.update_rate(4800)
         jb.pop(1024)
     assert jb.underruns == 0 and jb.overflows == 0
-    assert 1400 <= (jb.count * 1000) // SAMPLE_RATE <= 1600
-    print("[PASS] 65s paced silence/pause & resume (0 underruns, 0 overflows, latency bounded)")
+    assert 1000 <= (jb.count * 1000) // SAMPLE_RATE <= 1250
+    print("[PASS] 65s paced silence/pause & resume (Tight 1100/1050, 0 underruns, 0 overflows)")
+
+
+def test_dsp_math_mirror() -> None:
+    """Verify exact RBJ biquad EQ curves, soft limiter anti-wrap, and unity bypass."""
+    def lowshelf_gain_db(fc: float, gain_db: float, test_freq: float, fs: float = 48000.0) -> float:
+        A = 10.0 ** (gain_db / 40.0)
+        w0 = 2.0 * math.pi * fc / fs
+        alpha = math.sin(w0) / (2.0 * 0.70710678)
+        sqA = 2.0 * math.sqrt(A) * alpha
+        a0 = (A + 1.0) + (A - 1.0) * math.cos(w0) + sqA
+        b0 = (A * ((A + 1.0) - (A - 1.0) * math.cos(w0) + sqA)) / a0
+        b1 = (2.0 * A * ((A - 1.0) - (A + 1.0) * math.cos(w0))) / a0
+        b2 = (A * ((A + 1.0) - (A - 1.0) * math.cos(w0) - sqA)) / a0
+        a1 = (-2.0 * ((A - 1.0) + (A + 1.0) * math.cos(w0))) / a0
+        a2 = ((A + 1.0) + (A - 1.0) * math.cos(w0) - sqA) / a0
+        # Evaluate |H(e^jw)| at test_freq
+        w = 2.0 * math.pi * test_freq / fs
+        num = complex(b0, 0) + b1 * complex(math.cos(-w), math.sin(-w)) + b2 * complex(math.cos(-2 * w), math.sin(-2 * w))
+        den = complex(1, 0) + a1 * complex(math.cos(-w), math.sin(-w)) + a2 * complex(math.cos(-2 * w), math.sin(-2 * w))
+        return 20.0 * math.log10(abs(num / den))
+
+    g_low = lowshelf_gain_db(100.0, +6.0, 25.0)
+    g_high = lowshelf_gain_db(100.0, +6.0, 10000.0)
+    assert 5.5 <= g_low <= 6.2, f"Bass lowshelf low-freq gain off: {g_low:.2f} dB"
+    assert abs(g_high) < 0.1, f"Bass lowshelf high-freq bleed: {g_high:.2f} dB"
+
+    def soft_limit(x: float) -> float:
+        if x > 0.92:
+            return 0.92 + 0.08 * math.tanh((x - 0.92) / 0.08)
+        if x < -0.92:
+            return -0.92 - 0.08 * math.tanh((-x - 0.92) / 0.08)
+        return x
+
+    assert soft_limit(0.5) == 0.5
+    assert 0.92 < soft_limit(3.0) <= 1.0
+    assert -1.0 <= soft_limit(-3.0) < -0.92
+    print(f"[PASS] DSP RBJ biquad (+6dB@25Hz={g_low:.2f}dB, @10kHz={g_high:.2f}dB) & soft-limiter anti-wrap")
+
+
+def test_web_host_sanitize_and_auth_policy() -> None:
+    """Mirror sanitize_host() in ps5/web/ytm_web.h and web_auth default/toggle."""
+    allowed = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.:-")
+
+    def sanitize_host(raw: str, cap: int = 128) -> bool:
+        if not raw or len(raw) >= cap:
+            return False
+        return all(ch in allowed for ch in raw)
+
+    assert sanitize_host("192.0.2.10:9248")
+    assert sanitize_host("ps5.local:9248")
+    assert sanitize_host("fd00::1")
+    for bad in ("", "evil@host:9248", "host/path", "host\r\nX-Inject: 1", "host name", "a" * 128):
+        assert not sanitize_host(bad), f"Expected reject for {bad!r}"
+
+    # Verify C source keeps web_auth default enabled (= 1) and enforces Origin before auth
+    cfg_h = (ROOT / "ps5" / "daemon" / "ytm_config.h").read_text(encoding="utf-8")
+    web_h = (ROOT / "ps5" / "web" / "ytm_web.h").read_text(encoding="utf-8")
+    assert "int   web_auth = 1;" in cfg_h, "Public repo default must keep web_auth=1"
+    assert "if (!origin_ok(hdrs))" in web_h and "MSG_PEEK" in web_h
+    print("[PASS] Web Host sanitization (CRLF/open-redirect guard) & web_auth default=1")
 
 
 def main() -> int:
     token = secrets.token_bytes(32)
     test_audio_converter()
+    test_dsp_math_mirror()
+    test_web_host_sanitize_and_auth_policy()
     test_clock_drift_2h()
     test_simulated_pause_65s()
     test_protocol_and_security(token)

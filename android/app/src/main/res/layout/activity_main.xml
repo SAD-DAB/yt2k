@@ -1,0 +1,305 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#0b0e14"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:layout_marginBottom="14dp">
+
+            <TextView
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:background="#06b6d4"
+                android:gravity="center"
+                android:text="yt2k"
+                android:textColor="#06131a"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:paddingStart="12dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="yt2k Android Sender"
+                    android:textColor="#eef2f7"
+                    android:textSize="19sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/txtStatus"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Idle"
+                    android:textColor="#8e9bb3"
+                    android:textSize="13sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Live Telemetry Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#131823"
+            android:orientation="vertical"
+            android:padding="14dp"
+            android:layout_marginBottom="12dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="LIVE TELEMETRY"
+                android:textColor="#8e9bb3"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:layout_marginBottom="8dp" />
+
+            <TextView
+                android:id="@+id/txtTelemetry"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:text="Buffer: —   Drift: —\nUnderruns: —   Overflows: —   Cap: —"
+                android:textColor="#eef2f7"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/txtError"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:textColor="#fb7185"
+                android:textSize="12sp"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <!-- Controls Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#131823"
+            android:orientation="vertical"
+            android:padding="14dp"
+            android:layout_marginBottom="12dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:layout_marginBottom="8dp">
+
+                <Button
+                    android:id="@+id/btnStart"
+                    android:layout_width="0dp"
+                    android:layout_height="48dp"
+                    android:layout_weight="1"
+                    android:backgroundTint="#0891b2"
+                    android:text="Start Streaming"
+                    android:textAllCaps="false"
+                    android:textColor="#ffffff"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnStop"
+                    android:layout_width="0dp"
+                    android:layout_height="48dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:backgroundTint="#4d1f2b"
+                    android:enabled="false"
+                    android:text="Stop"
+                    android:textAllCaps="false"
+                    android:textColor="#fda4af"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnReset"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_weight="1"
+                    android:backgroundTint="#1a2130"
+                    android:text="Flush / Reset"
+                    android:textAllCaps="false"
+                    android:textColor="#eef2f7" />
+
+                <Button
+                    android:id="@+id/btnOpenWeb"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:backgroundTint="#1a2130"
+                    android:text="Open Web UI"
+                    android:textAllCaps="false"
+                    android:textColor="#22d3ee" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Settings Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#131823"
+            android:orientation="vertical"
+            android:padding="14dp"
+            android:layout_marginBottom="12dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="PS5 CONNECTION (STORED ON DEVICE ONLY)"
+                android:textColor="#8e9bb3"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:layout_marginBottom="10dp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="PS5 IP (LAN or Tailscale)"
+                android:textColor="#8e9bb3"
+                android:textSize="12sp" />
+            <EditText
+                android:id="@+id/edtHost"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:background="#0c1018"
+                android:hint="e.g. PS5 LAN or Tailscale IP"
+                android:inputType="textUri"
+                android:padding="10dp"
+                android:textColor="#eef2f7"
+                android:textColorHint="#536078"
+                android:layout_marginBottom="10dp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:layout_marginBottom="10dp">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="TCP Stream Port"
+                        android:textColor="#8e9bb3"
+                        android:textSize="12sp" />
+                    <EditText
+                        android:id="@+id/edtStreamPort"
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:background="#0c1018"
+                        android:inputType="number"
+                        android:padding="10dp"
+                        android:text="9246"
+                        android:textColor="#eef2f7" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Web UI Port"
+                        android:textColor="#8e9bb3"
+                        android:textSize="12sp" />
+                    <EditText
+                        android:id="@+id/edtWebPort"
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:background="#0c1018"
+                        android:inputType="number"
+                        android:padding="10dp"
+                        android:text="9248"
+                        android:textColor="#eef2f7" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="TCP Auth Token (optional if PS5 auth disabled)"
+                android:textColor="#8e9bb3"
+                android:textSize="12sp" />
+            <EditText
+                android:id="@+id/edtToken"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:background="#0c1018"
+                android:fontFamily="monospace"
+                android:hint="Leave blank if auth OFF, or 64 hex chars"
+                android:inputType="textPassword"
+                android:padding="10dp"
+                android:textColor="#eef2f7"
+                android:textColorHint="#536078"
+                android:textSize="13sp"
+                android:layout_marginBottom="8dp" />
+
+            <CheckBox
+                android:id="@+id/chkTakeover"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="Take over if another sender is connected"
+                android:textColor="#eef2f7"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <!-- HyperOS / Android Tips Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#1a2130"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="REDMI / HYPEROS &amp; COMPATIBILITY NOTES"
+                android:textColor="#fde68a"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:layout_marginBottom="6dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="• Battery: App Info → Battery saver → No restrictions (stops screen-off kills).\n• Lock yt2k in Recents if HyperOS kills it in the background.\n• Android 15+: if capture outputs silence, try Developer Options → Disable screen share protection.\n• AudioPlaybackCapture works on ReVanced / YouTube / YT Music where allowed. Apps opting out (e.g. stock Spotify) emit silence.\n• Use Open Web UI for live Volume, Mute, 3-band EQ, and Latency presets."
+                android:textColor="#cbd5e1"
+                android:textSize="12sp"
+                android:lineSpacingMultiplier="1.25" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

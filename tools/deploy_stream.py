@@ -2,8 +2,8 @@
 """Patch build/ytm-stream.elf in-memory from config.local.json and deploy to elfldr.
 
 Zero secrets/IPs are written to build/ytm-stream.elf on disk or onto PS5 storage.
-Usage:
-  py -3.12 tools/deploy_stream.py [config.local.json]
+For standalone Payload Manager launch, ytm-stream.elf falls back to
+/data/ytm-stream/config.json (auto-generating a random token + setup PIN toast).
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 ELF_PATH = ROOT / "build" / "ytm-stream.elf"
 DEFAULT_CONFIG = ROOT / "config.local.json"
-DAEMON_CONFIG_MAGIC = 0x59544D4441454D31
+DAEMON_CONFIG_MAGIC = 0x59544D4441454D32  # "YTMDAEM2"
 
 
 def patch_daemon_config(elf: bytearray, cfg: dict) -> bytearray:
@@ -28,36 +28,47 @@ def patch_daemon_config(elf: bytearray, cfg: dict) -> bytearray:
     token = bytes.fromhex(token_hex)
 
     stream_port = int(cfg.get("stream_port", 9246))
-    target_ms = int(cfg.get("target_buffer_ms", 1500))
-    prime_ms = int(cfg.get("prime_buffer_ms", 1000))
+    web_port = int(cfg.get("web_port", 9248))
+    target_ms = int(cfg.get("target_buffer_ms", 1100))
+    prime_ms = int(cfg.get("prime_buffer_ms", 1050))
     allowed_ip = str(cfg.get("allowed_sender_ip", "") or "").strip()
     if allowed_ip:
-        ipaddress.IPv4Address(allowed_ip)  # validate IPv4 syntax
+        ipaddress.IPv4Address(allowed_ip)
     allowed_bytes = allowed_ip.encode("ascii")
     if len(allowed_bytes) >= 64:
         raise ValueError("allowed_sender_ip too long")
     allowed_padded = allowed_bytes + b"\x00" * (64 - len(allowed_bytes))
 
-    # Matches struct YtmDaemonConfig in ps5/protocol/ytm_proto.h
+    web_pin = str(cfg.get("web_pin", "") or "").strip()
+    pin_bytes = web_pin.encode("utf-8")
+    if len(pin_bytes) >= 24:
+        raise ValueError("web_pin must be <= 23 bytes")
+    pin_padded = pin_bytes + b"\x00" * (24 - len(pin_bytes))
+
+    # Matches struct YtmDaemonConfig (v2) in ps5/protocol/ytm_proto.h
     packed = struct.pack(
-        "<QIHHII32s64s",
+        "<QIHHII32s64s24s",
         DAEMON_CONFIG_MAGIC,
-        1,
+        2,
         stream_port,
-        0,
+        web_port,
         target_ms,
         prime_ms,
         token,
         allowed_padded,
+        pin_padded,
     )
 
-    needle = struct.pack("<QI", DAEMON_CONFIG_MAGIC, 1)
+    needle = struct.pack("<QI", DAEMON_CONFIG_MAGIC, 2)
     hits = [i for i in range(0, len(elf) - len(packed) + 1, 8) if bytes(elf[i:i + len(needle)]) == needle]
     if len(hits) != 1:
-        raise ValueError(f"Expected 1 YtmDaemonConfig marker in ELF, found {len(hits)}")
+        raise ValueError(f"Expected 1 YtmDaemonConfig v2 marker in ELF, found {len(hits)}")
     off = hits[0]
     elf[off:off + len(packed)] = packed
-    print(f"Patched YtmDaemonConfig in memory at offset 0x{off:x} (port={stream_port}, target={target_ms}ms, prime={prime_ms}ms)")
+    print(
+        f"Patched YtmDaemonConfig v2 in memory at 0x{off:x} "
+        f"(stream={stream_port}, web={web_port}, target={target_ms}ms, prime={prime_ms}ms)"
+    )
     return elf
 
 

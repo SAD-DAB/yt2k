@@ -1,0 +1,150 @@
+name: Build & Release yt2k (PS5 + Android)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-ps5:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install LLVM 18 and Python
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-18 lld-18 llvm-18 python3 bzip2 unzip curl ca-certificates git
+
+      - name: Download and verify pinned toolchains
+        env:
+          SDK_URL: https://github.com/ps5-payload-dev/sdk/releases/download/v0.50/ps5-payload-sdk.zip
+          SDK_SHA256: 2993a69e52fea04a32bf1753318fc60b3f918ab635bdf946870e7d1849557bb2
+          SDK_CRT_COMMIT: dfcd88c5b30c6afd60a8ee771e46fef23e6a6aa0
+          MBEDTLS_URL: https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.8/mbedtls-3.6.8.tar.bz2
+          MBEDTLS_SHA256: bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b
+        run: |
+          set -euo pipefail
+          TOOLS="$RUNNER_TEMP/ps5-tools"
+          mkdir -p "$TOOLS/dl" "$TOOLS/sdk-unpack"
+
+          curl -fsSL "$SDK_URL" -o "$TOOLS/dl/ps5-payload-sdk.zip"
+          echo "$SDK_SHA256  $TOOLS/dl/ps5-payload-sdk.zip" | sha256sum -c -
+          unzip -q "$TOOLS/dl/ps5-payload-sdk.zip" -d "$TOOLS/sdk-unpack"
+          if [ -d "$TOOLS/sdk-unpack/ldscripts" ]; then
+            mv "$TOOLS/sdk-unpack" "$TOOLS/ps5-payload-sdk"
+          else
+            SUB="$(find "$TOOLS/sdk-unpack" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+            test -n "$SUB"
+            mv "$SUB" "$TOOLS/ps5-payload-sdk"
+          fi
+          test -f "$TOOLS/ps5-payload-sdk/ldscripts/elf_x86_64.x"
+
+          git clone --filter=blob:none --no-checkout https://github.com/ps5-payload-dev/sdk.git "$TOOLS/sdk-crt-repo"
+          git -C "$TOOLS/sdk-crt-repo" sparse-checkout init --cone
+          git -C "$TOOLS/sdk-crt-repo" sparse-checkout set crt
+          git -C "$TOOLS/sdk-crt-repo" checkout "$SDK_CRT_COMMIT"
+          ln -s "$TOOLS/sdk-crt-repo/crt" "$TOOLS/sdk-crt-master"
+
+          curl -fsSL "$MBEDTLS_URL" -o "$TOOLS/dl/mbedtls-3.6.8.tar.bz2"
+          echo "$MBEDTLS_SHA256  $TOOLS/dl/mbedtls-3.6.8.tar.bz2" | sha256sum -c -
+          tar -xjf "$TOOLS/dl/mbedtls-3.6.8.tar.bz2" -C "$TOOLS"
+          test -f "$TOOLS/mbedtls-3.6.8/include/mbedtls/ssl.h"
+
+          echo "PS5_TOOLS_ROOT=$TOOLS" >> "$GITHUB_ENV"
+          echo "LLVM_BIN=/usr/lib/llvm-18/bin" >> "$GITHUB_ENV"
+
+      - name: Build ytm-probe.elf and ytm-stream.elf
+        run: python3 tools/build_ps5.py probe stream
+
+      - name: Run host verification harness
+        run: |
+          python3 -m pip install --break-system-packages 'numpy>=2.0,<3.0'
+          python3 tests/host_harness.py
+
+      - name: Stage PS5 artifacts
+        run: |
+          mkdir -p dist-ps5
+          cp build/ytm-probe.elf build/ytm-stream.elf dist-ps5/
+
+      - name: Upload PS5 artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: yt2k-ps5-elfs
+          path: dist-ps5/
+
+  build-android:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Temurin JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android SDK platform-35 and build-tools 35.0.0
+        run: |
+          set -euo pipefail
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Build debug-signed Android APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
+          mkdir -p ../dist-android
+          cp app/build/outputs/apk/debug/app-debug.apk ../dist-android/yt2k-android-debug.apk
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: yt2k-android-apk
+          path: dist-android/
+
+  release:
+    needs: [build-ps5, build-android]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download PS5 artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: yt2k-ps5-elfs
+          path: dist
+
+      - name: Download Android APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: yt2k-android-apk
+          path: dist
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd dist
+          sha256sum ytm-probe.elf ytm-stream.elf yt2k-android-debug.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            dist/ytm-probe.elf dist/ytm-stream.elf dist/yt2k-android-debug.apk dist/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "yt2k $GITHUB_REF_NAME" \
+            --generate-notes

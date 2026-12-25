@@ -46,18 +46,13 @@ struct ytm_jitter_buf {
     uint32_t slipped_frames;
 };
 
-static inline int ytm_jb_init(struct ytm_jitter_buf *jb,
-                              uint32_t target_ms, uint32_t prime_ms) {
-    memset(jb, 0, sizeof(*jb));
-    jb->capacity = YTM_JB_CAP_FRAMES;
-    jb->pcm = (int16_t *)calloc((size_t)jb->capacity * 2u, sizeof(int16_t));
-    if (!jb->pcm) {
-        return 0;
-    }
+static inline void ytm_jb_shed_excess(struct ytm_jitter_buf *jb);
 
-    if (target_ms < 500u) target_ms = 500u;
+static inline void ytm_jb_set_latency(struct ytm_jitter_buf *jb,
+                                      uint32_t target_ms, uint32_t prime_ms) {
+    if (target_ms < 400u) target_ms = 400u;
     if (target_ms > 3000u) target_ms = 3000u;
-    if (prime_ms < 250u) prime_ms = 250u;
+    if (prime_ms < 200u) prime_ms = 200u;
     if (prime_ms > target_ms) prime_ms = target_ms;
 
     jb->target_frames = (target_ms * YTM_SAMPLE_RATE) / 1000u;
@@ -66,6 +61,24 @@ static inline int ytm_jb_init(struct ytm_jitter_buf *jb,
     if (jb->high_frames > jb->capacity - 1024u) {
         jb->high_frames = jb->capacity - 1024u;
     }
+    if (!jb->primed && jb->count >= jb->prime_frames) {
+        jb->primed = 1;
+        jb->fade_in_rem = 96u;
+    }
+    if (jb->count > jb->high_frames) {
+        ytm_jb_shed_excess(jb);
+    }
+}
+
+static inline int ytm_jb_init(struct ytm_jitter_buf *jb,
+                              uint32_t target_ms, uint32_t prime_ms) {
+    memset(jb, 0, sizeof(*jb));
+    jb->capacity = YTM_JB_CAP_FRAMES;
+    jb->pcm = (int16_t *)calloc((size_t)jb->capacity * 2u, sizeof(int16_t));
+    if (!jb->pcm) {
+        return 0;
+    }
+    ytm_jb_set_latency(jb, target_ms, prime_ms);
     jb->step_q16 = 65536u;
     return 1;
 }
@@ -213,7 +226,8 @@ static inline uint32_t ytm_jb_pop(struct ytm_jitter_buf *jb, uint8_t *out_bytes,
  * Recompute Q16 resampling step from current fill error relative to target.
  * Deadband: +/-50 ms (2400 frames).
  * Normal drift range (+/-50..+/-500 ms): linearly scales up to +/-1000 ppm (+/-66 Q16).
- * Large excursion (>500 ms): linearly scales up to +/-8000 ppm (+/-524 Q16).
+ * Clamp: +/-1200 ppm (+/-79 Q16 = +/-0.12%) — >5x observed hardware skew while
+ * eliminating audible pitch/speed warping during transient sender stalls.
  */
 static inline uint32_t ytm_jb_update_rate(struct ytm_jitter_buf *jb, uint32_t worker_queued) {
     if (!jb->primed) {
@@ -224,7 +238,7 @@ static inline uint32_t ytm_jb_update_rate(struct ytm_jitter_buf *jb, uint32_t wo
     int64_t target = (int64_t)jb->target_frames + (int64_t)YTM_WORKER_TARGET_FRAMES;
     int64_t err = total - target;
 
-    const int64_t deadband = 2400;  /* 50 ms */
+    const int64_t deadband = 2400;   /* 50 ms */
     const int64_t normal_hi = 24000; /* 500 ms */
     int64_t wanted = 65536;
 
@@ -235,7 +249,7 @@ static inline uint32_t ytm_jb_update_rate(struct ytm_jitter_buf *jb, uint32_t wo
         } else {
             int64_t extra = mag - (normal_hi - deadband);
             if (extra > 24000) extra = 24000;
-            wanted = 65536 + 66 + (extra * (524 - 66)) / 24000;
+            wanted = 65536 + 66 + (extra * (79 - 66)) / 24000;
         }
     } else if (err < -deadband) {
         int64_t mag = (-err) - deadband;
@@ -244,7 +258,7 @@ static inline uint32_t ytm_jb_update_rate(struct ytm_jitter_buf *jb, uint32_t wo
         } else {
             int64_t extra = mag - (normal_hi - deadband);
             if (extra > 24000) extra = 24000;
-            wanted = 65536 - 66 - (extra * (524 - 66)) / 24000;
+            wanted = 65536 - 66 - (extra * (79 - 66)) / 24000;
         }
     }
 
@@ -253,8 +267,8 @@ static inline uint32_t ytm_jb_update_rate(struct ytm_jitter_buf *jb, uint32_t wo
     int64_t diff = wanted - cur;
     if (diff > 0) cur += (diff + 3) / 4;
     else if (diff < 0) cur -= ((-diff) + 3) / 4;
-    if (cur < 64880) cur = 64880; /* -1.0% clamp */
-    if (cur > 66191) cur = 66191; /* +1.0% clamp */
+    if (cur < 65457) cur = 65457; /* -0.12% clamp */
+    if (cur > 65615) cur = 65615; /* +0.12% clamp */
     jb->step_q16 = (uint32_t)cur;
     return jb->step_q16;
 }

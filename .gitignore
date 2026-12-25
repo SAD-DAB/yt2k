@@ -31,3 +31,13 @@ Desktop.ini
 .DS_Store
 .vscode/
 .idea/
+
+# Android build artifacts & secrets (NEVER commit)
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.aab
+*.jks
+*.keystore

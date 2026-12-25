@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Native Windows LLVM 18 build driver for PS5 ELF payloads (no WSL/Docker/MSYS2/make).
+"""Cross-platform LLVM 18 build driver for yt2k PS5 ELF payloads (Windows & Linux).
 
 Builds:
   - target/lib/crt1.o from ps5-payload-dev/sdk master crt/ (14.23/14.40/14.42 support)
-  - build/ytm-probe.elf  (Phase 3 standalone 440 Hz background-audio probe)
-  - build/ytm-stream.elf (Phase 4 daemon + loopback-only SceShellUI audio worker)
+  - build/libyt2k_mbedtls.a from mbedtls-3.6.8 (minimal TLS 1.2 + X.509 + ECDSA P-256 + SHA-1/256 + Base64)
+  - build/ytm-probe.elf  (standalone 440 Hz background-audio probe)
+  - build/ytm-stream.elf (v2 daemon + embedded loopback-only SceShellUI worker)
 """
 
 from __future__ import annotations
@@ -21,15 +22,29 @@ TOOLS_ROOT = Path(os.environ.get("PS5_TOOLS_ROOT", ROOT / ".local-tools"))
 LLVM_BIN = Path(os.environ.get("LLVM_BIN", TOOLS_ROOT / "llvm-18" / "bin"))
 SDK_DIR = Path(os.environ.get("PS5_PAYLOAD_SDK", TOOLS_ROOT / "ps5-payload-sdk"))
 CRT_SRC = Path(os.environ.get("PS5_CRT_SRC", TOOLS_ROOT / "sdk-crt-master"))
+MBEDTLS_DIR = Path(os.environ.get("MBEDTLS_DIR", TOOLS_ROOT / "mbedtls-3.6.8"))
 BUILD = ROOT / "build"
 OBJ_DIR = BUILD / "obj"
 
-CLANG = LLVM_BIN / "clang.exe"
-CLANGXX = LLVM_BIN / "clang++.exe"
-LD = LLVM_BIN / "ld.lld.exe"
-AR = LLVM_BIN / "llvm-ar.exe"
-NM = LLVM_BIN / "llvm-nm.exe"
-READELF = LLVM_BIN / "llvm-readelf.exe"
+EXE_SUFFIX = ".exe" if os.name == "nt" else ""
+
+
+def _resolve_tool(name: str) -> Path:
+    cand = LLVM_BIN / f"{name}{EXE_SUFFIX}"
+    if cand.exists():
+        return cand
+    found = shutil.which(f"{name}-18") or shutil.which(name)
+    if found:
+        return Path(found)
+    return cand
+
+
+CLANG = _resolve_tool("clang")
+CLANGXX = _resolve_tool("clang++")
+LD = _resolve_tool("ld.lld")
+AR = _resolve_tool("llvm-ar")
+NM = _resolve_tool("llvm-nm")
+READELF = _resolve_tool("llvm-readelf")
 
 CRT_SOURCES = [
     "crt.c", "syscall.c", "klog.c", "nid.c", "kernel.c", "rtld.c",
@@ -37,9 +52,23 @@ CRT_SOURCES = [
     "mdbg.c", "patch.c", "kernel_procio.c", "kernel_iommu.c", "_start.S",
 ]
 
+MBEDTLS_SOURCES = [
+    "aes.c", "asn1parse.c", "asn1write.c", "base64.c",
+    "bignum.c", "bignum_core.c", "block_cipher.c",
+    "cipher.c", "cipher_wrap.c", "constant_time.c", "ctr_drbg.c",
+    "ecdh.c", "ecdsa.c", "ecp.c", "ecp_curves.c",
+    "entropy.c", "error.c", "gcm.c", "md.c", "oid.c",
+    "pem.c", "pk.c", "pk_ecc.c", "pk_wrap.c", "pkparse.c", "pkwrite.c",
+    "platform.c", "platform_util.c",
+    "sha1.c", "sha256.c", "sha512.c",
+    "ssl_ciphersuites.c", "ssl_msg.c", "ssl_tls.c", "ssl_tls12_server.c",
+    "version.c",
+    "x509.c", "x509_create.c", "x509_crt.c", "x509write.c", "x509write_crt.c",
+]
+
 PROBE_CONFIG_MAGIC = 0x59544D50524F4231
 WORKER_CONFIG_MAGIC = 0x59544D574F524B31
-DAEMON_CONFIG_MAGIC = 0x59544D4441454D31
+DAEMON_CONFIG_MAGIC = 0x59544D4441454D32
 PAGE_SIZE = 0x4000
 
 
@@ -58,8 +87,11 @@ def run(cmd: list[str | Path]) -> subprocess.CompletedProcess[str]:
     return res
 
 
-def check_prereqs() -> None:
-    for p in (CLANG, CLANGXX, LD, AR, NM, READELF, SDK_DIR / "ldscripts" / "elf_x86_64.x", CRT_SRC):
+def check_prereqs(need_mbedtls: bool) -> None:
+    paths = [CLANG, CLANGXX, LD, AR, NM, READELF, SDK_DIR / "ldscripts" / "elf_x86_64.x", CRT_SRC]
+    if need_mbedtls:
+        paths.append(MBEDTLS_DIR / "include" / "mbedtls" / "ssl.h")
+    for p in paths:
         if not p.exists():
             raise FileNotFoundError(f"Missing required path: {p}")
 
@@ -99,8 +131,42 @@ def build_crt1_master() -> None:
     print(f"Installed master crt1.o ({crt1_out.stat().st_size} bytes).")
 
 
+def build_mbedtls() -> Path:
+    lib_out = BUILD / "libyt2k_mbedtls.a"
+    cfg_h = ROOT / "ps5" / "tls" / "yt2k_mbedtls_config.h"
+    if lib_out.exists() and lib_out.stat().st_mtime >= cfg_h.stat().st_mtime:
+        print(f"=== [mbedtls] Up to date ({lib_out.stat().st_size} bytes) ===")
+        return lib_out
+
+    print(f"=== [mbedtls] Building minimal libyt2k_mbedtls.a ({len(MBEDTLS_SOURCES)} files) ===")
+    m_obj_dir = OBJ_DIR / "mbedtls"
+    m_obj_dir.mkdir(parents=True, exist_ok=True)
+    objs: list[Path] = []
+    cflags = [
+        "-target", "x86_64-sie-ps5",
+        "-isysroot", SDK_DIR,
+        "-isystem", SDK_DIR / "target" / "include",
+        "-I", MBEDTLS_DIR / "include",
+        "-I", MBEDTLS_DIR / "library",
+        "-I", ROOT / "ps5" / "tls",
+        '-DMBEDTLS_CONFIG_FILE="yt2k_mbedtls_config.h"',
+        "-fno-stack-protector", "-fno-plt", "-femulated-tls",
+        "-O2", "-w",
+    ]
+    for src_name in MBEDTLS_SOURCES:
+        src = MBEDTLS_DIR / "library" / src_name
+        obj = m_obj_dir / (Path(src_name).stem + ".o")
+        run([CLANG, "-c", *cflags, "-std=c11", "-o", obj, src])
+        objs.append(obj)
+
+    if lib_out.exists():
+        lib_out.unlink()
+    run([AR, "rcs", lib_out, *objs])
+    print(f"  [mbedtls] Built {lib_out} ({lib_out.stat().st_size} bytes)")
+    return lib_out
+
+
 def validate_worker_elf(label: str, data: bytes) -> None:
-    """Mirror key constraints of ps5/vendor/shellui-loader/elf_bounds.h."""
     if len(data) < 64 or data[:4] != b"\x7fELF":
         raise ValueError(f"{label}: invalid magic/size")
     if (data[4], data[5], data[6]) != (2, 1, 1):
@@ -166,12 +232,12 @@ def validate_worker_elf(label: str, data: bytes) -> None:
     print(f"  [{label}] ELF bounds OK: size={len(data)} entry=0x{e_entry:x} loads={len(load_ranges)}")
 
 
-def assert_single_marker(label: str, data: bytes, magic: int, version: int = 1) -> int:
+def assert_single_marker(label: str, data: bytes, magic: int, version: int) -> int:
     needle = struct.pack("<QI", magic, version)
     hits = [i for i in range(0, len(data) - len(needle) + 1, 8) if data[i:i + len(needle)] == needle]
     if len(hits) != 1:
         raise ValueError(f"{label}: expected 1 config marker, found {len(hits)}: {hits}")
-    print(f"  [{label}] unique config marker at offset 0x{hits[0]:x}")
+    print(f"  [{label}] unique config marker (v{version}) at offset 0x{hits[0]:x}")
     return hits[0]
 
 
@@ -216,7 +282,7 @@ def build_freestanding_worker(name: str, src: Path, symbol: str, blob_h: Path, m
     ])
     data = elf.read_bytes()
     validate_worker_elf(name, data)
-    assert_single_marker(name, data, magic)
+    assert_single_marker(name, data, magic, 1)
     emit_blob_header(data, symbol, blob_h)
     return elf
 
@@ -287,12 +353,22 @@ def verify_parent_elf(name: str, out_elf: Path) -> bytes:
     return data
 
 
-def build_parent(name: str, src: Path, extra_inc: Path, loader_objs: list[Path]) -> Path:
+def emit_web_blob() -> Path:
+    html_path = ROOT / "ps5" / "web" / "index.html"
+    data = html_path.read_bytes()
+    out_path = BUILD / "yt2k_web_blob.h"
+    emit_blob_header(data, "yt2k_index_html", out_path)
+    print(f"  [web] Embedded {html_path.name} ({len(data)} bytes) -> {out_path.name}")
+    return out_path
+
+
+def build_parent(name: str, src: Path, extra_inc: Path, loader_objs: list[Path],
+                 mbedtls_lib: Path | None = None) -> Path:
     print(f"=== [parent] Building {name}.elf ===")
     p_obj_dir = OBJ_DIR / name
     p_obj_dir.mkdir(parents=True, exist_ok=True)
     obj = p_obj_dir / (src.stem + ".o")
-    run([
+    cmd: list[str | Path] = [
         CLANGXX, "-c",
         "-target", "x86_64-sie-ps5",
         "-isysroot", SDK_DIR,
@@ -300,15 +376,27 @@ def build_parent(name: str, src: Path, extra_inc: Path, loader_objs: list[Path])
         "-I", BUILD,
         "-I", extra_inc,
         "-I", ROOT / "ps5" / "protocol",
+        "-I", ROOT / "ps5" / "dsp",
+        "-I", ROOT / "ps5" / "tls",
+        "-I", ROOT / "ps5" / "web",
         "-I", ROOT / "ps5" / "vendor" / "shellui-loader",
+    ]
+    if mbedtls_lib is not None:
+        cmd.extend([
+            "-I", MBEDTLS_DIR / "include",
+            '-DMBEDTLS_CONFIG_FILE="yt2k_mbedtls_config.h"',
+        ])
+    cmd.extend([
         "-fno-stack-protector", "-fno-plt", "-femulated-tls",
         "-fno-function-sections",
         "-O2", "-Wall", "-Wextra",
         "-std=c++17", "-fno-exceptions", "-fno-rtti",
         "-o", obj, src,
     ])
+    run(cmd)
+
     out_elf = BUILD / f"{name}.elf"
-    run([
+    link_cmd: list[str | Path] = [
         LD, "-m", "elf_x86_64", "-pie", "--eh-frame-hdr",
         "-z", f"max-page-size=0x{PAGE_SIZE:x}",
         "-T", SDK_DIR / "ldscripts" / "elf_x86_64.x",
@@ -316,14 +404,17 @@ def build_parent(name: str, src: Path, extra_inc: Path, loader_objs: list[Path])
         "-o", out_elf,
         SDK_DIR / "target" / "lib" / "crt1.o",
         *loader_objs, obj,
-        "-lc", "-lkernel_web", "-lSceLibcInternal", "-lSceNet",
-    ])
+    ]
+    if mbedtls_lib is not None:
+        link_cmd.append(mbedtls_lib)
+    link_cmd.extend(["-lc", "-lkernel_web", "-lSceLibcInternal", "-lSceNet"])
+    run(link_cmd)
     return out_elf
 
 
 def main() -> int:
     targets = set(sys.argv[1:]) or {"probe", "stream"}
-    check_prereqs()
+    check_prereqs(need_mbedtls=("stream" in targets))
     BUILD.mkdir(parents=True, exist_ok=True)
     build_crt1_master()
     loader_objs = compile_loader_objs()
@@ -345,6 +436,8 @@ def main() -> int:
         verify_parent_elf("ytm-probe", probe_elf)
 
     if "stream" in targets:
+        mbedtls_lib = build_mbedtls()
+        emit_web_blob()
         build_freestanding_worker(
             "ytm_worker",
             ROOT / "ps5" / "worker" / "ytm_worker.c",
@@ -357,9 +450,10 @@ def main() -> int:
             ROOT / "ps5" / "daemon" / "ytm_daemon.cpp",
             ROOT / "ps5" / "daemon",
             loader_objs,
+            mbedtls_lib=mbedtls_lib,
         )
         data = verify_parent_elf("ytm-stream", stream_elf)
-        assert_single_marker("ytm-stream", data, DAEMON_CONFIG_MAGIC)
+        assert_single_marker("ytm-stream", data, DAEMON_CONFIG_MAGIC, 2)
 
     print("ALL REQUESTED TARGETS BUILT CLEANLY.")
     return 0
