@@ -4,7 +4,7 @@
 
 *(YT 2 Thousand)* — Stream live audio over LAN or Tailscale from **Windows PC** or **Android** straight to a background ELF payload on a jailbroken **PS5**, so music keeps playing while launching and playing games — **zero USB drives, zero extra hardware, zero UI overlays, zero logins, zero keys**.
 
-> **v1.0.0 — Experimental.** Hardware-tested on **PS5 firmware `14.23`** (`ElNino` + `elfldr` port `9021`). Other firmwares are untested — run `ytm-probe.elf` first on any new firmware.
+> **v1.0.0 — Experimental.** Hardware-tested on **PS5 firmware `14.23`** (`ElNino` + `elfldr` port `9021`). Other firmwares are untested.
 
 ---
 
@@ -16,14 +16,14 @@
 - **3 Ways to Send Audio (PC + Android + Browser):**
   - **Portable Windows Tray App (`yt2k-sender.exe`):** Single-file `.exe` with zero Python/pip/DLL requirements, runs silently in the system tray (no terminal window, zero Chrome throttling).
   - **Zero-Install Browser Streaming:** PC live tab/system audio via `getDisplayMedia` (`AudioWorklet -> MessageChannel -> Web Worker`, zero Chrome flags) + PC & mobile local audio file player (`<input type="file">`).
-  - **Native Android App (`yt2k-android-debug.apk`):** Direct **Phone -> PS5** (no PC required, no root, no Shizuku) using `MediaProjection` + `AudioPlaybackCapture` (`USAGE_MEDIA`).
+  - **Native Android App (`yt2k.apk`):** Direct **Phone -> PS5** (no PC required, no root, no Shizuku) using `MediaProjection` + `AudioPlaybackCapture` (`USAGE_MEDIA`).
 - **Windows CLI Sender (`sender/sender.py`):** Scriptable WASAPI loopback sender with auto-reconnect and `192 kHz` 8-ch downmix/resampling.
 - **PC Discord / Voice Call Audio (One-Way, Bonus Use):** Because Windows WASAPI loopback captures all system output, you can also hear Discord or web calls over PS5 games *(use the `Low ~0.6 s` preset + a headset/push-to-talk to avoid echo; PC mic stays on PC; Android phone/VoIP calls are blocked by Android OS policy)*.
 - **Unconditional Takeover (Zero Reconnect Loops):** Any new TCP or WebSocket connection cleanly ends the previous sender (`YTM_STOP_PREEMPTED=0x0002` on TCP / WS close code `4001`) so kicked senders stop cleanly instead of fighting back.
 - **Plug-and-Play Zero-Auth Launch:** No PIN, no 64-hex token, no login screen — launch `ytm-stream.elf`, enter your PS5 IP, and stream immediately. *(Any leftover `setup-pin.txt` from earlier builds is automatically deleted on startup.)*
 - **Standalone `pldmgr` Launch:** Auto-creates `/data/ytm-stream/config.json` (`0600`), TLS cert (`0600`), and 512 KB rotating logs (`0600`) — no PC deploy script required.
 - **Clock-Drift Control:** `4000 ms` jitter buffer with proportional Q16 trim clamped to `±1200 ppm` (`±0.12%`) to absorb PC/phone-to-PS5 clock skew without audible pitch warping.
-- **Cross-Platform Builds & CI:** Reproducible GitHub Actions releases publishing `ytm-stream.elf`, `ytm-probe.elf`, `yt2k-android-debug.apk`, `yt2k-sender.exe`, and `SHA256SUMS.txt`.
+- **Cross-Platform Builds & CI:** Reproducible GitHub Actions releases publishing `ytm-stream.elf`, `yt2k.apk`, `yt2k-sender.exe`, and `SHA256SUMS.txt`.
 - **License:** [GPL-3.0-or-later](LICENSE) (zero AGPL code).
 
 ---
@@ -32,7 +32,7 @@
 
 | Platform | Tested & Verified | Theoretically Supported (Untested) | Not Supported |
 | :--- | :--- | :--- | :--- |
-| **PS5** | **FW `14.23`** (`ElNino` + `elfldr` `:9021`) | Jailbroken **`1.00`–`14.42`** (74 builds in pinned `crt/kernel.c` @ `dfcd88c5b3`, dynamic `0f 05` scan & dynamic symbols — run `ytm-probe.elf` first) | **`> 14.42`** or unlisted sub-versions (needs newer SDK `crt/` offsets + rebuild) |
+| **PS5** | **FW `14.23`** (`ElNino` + `elfldr` `:9021`) | Jailbroken **`1.00`–`14.42`** (74 builds in pinned `crt/kernel.c` @ `dfcd88c5b3`, dynamic `0f 05` scan & dynamic symbols) | **`> 14.42`** or unlisted sub-versions (needs newer SDK `crt/` offsets + rebuild) |
 | **Windows PC** | **Windows 11 x64** (`sender.py` live, Chrome/Edge, `yt2k-sender.exe` self-test) | Windows 10 x64 (WASAPI loopback + Chromium browsers) | 32-bit Windows |
 | **Android** | **Redmi Note 14 (HyperOS)** + **YouTube ReVanced** (direct Phone -> PS5) | **Android 10–16** (`minSdk=29`, `targetSdk=35`) for apps allowing `AudioPlaybackCapture` (e.g. typically YouTube / YT Music) | Apps blocking `AudioPlaybackCapture` (often stock **Spotify** -> silence); mobile browsers for live app capture (local files only) |
 
@@ -79,8 +79,8 @@ Download the latest release assets from [Releases](https://github.com/SAD-DAB/yt
 2. Put it anywhere writable (settings save to `yt2k-sender.json` next to the `.exe`, falling back to `%APPDATA%\yt2k\config.json` if the folder is read-only).
 3. Double-click `yt2k-sender.exe`. On first run, the Settings window opens — enter your **PS5 IP**, keep TCP port `9246` / Web port `9248`, optionally pick a specific WASAPI output device, and click **Save & Connect**.
 
-### 3. Android App (`yt2k-android-debug.apk`, Direct Phone -> PS5)
-1. Install `yt2k-android-debug.apk` (debug-signed; on Xiaomi/HyperOS enable **Install via USB** if installing via `adb install -r`).
+### 3. Android App (`yt2k.apk`, Direct Phone -> PS5)
+1. Install `yt2k.apk` (debug-signed; on Xiaomi/HyperOS enable **Install via USB** if installing via `adb install -r`).
 2. **Important for background playback (HyperOS / battery saver):** Open App Info -> Battery saver -> **No restrictions**, and lock `yt2k` in Recents so Android doesn't kill the stream when the screen turns off.
 3. Open `yt2k`, enter your **PS5 IP**, keep TCP port `9246` / Web port `9248`, and tap **Start Streaming**.
 

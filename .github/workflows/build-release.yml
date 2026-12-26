@@ -62,8 +62,8 @@ jobs:
           echo "PS5_TOOLS_ROOT=$TOOLS" >> "$GITHUB_ENV"
           echo "LLVM_BIN=/usr/lib/llvm-18/bin" >> "$GITHUB_ENV"
 
-      - name: Build ytm-probe.elf and ytm-stream.elf
-        run: python3 tools/build_ps5.py probe stream
+      - name: Build ytm-stream.elf
+        run: python3 tools/build_ps5.py stream
 
       - name: Run host verification harness
         run: |
@@ -73,7 +73,7 @@ jobs:
       - name: Stage PS5 artifacts
         run: |
           mkdir -p dist-ps5
-          cp build/ytm-probe.elf build/ytm-stream.elf dist-ps5/
+          cp build/ytm-stream.elf dist-ps5/
 
       - name: Upload PS5 artifacts
         uses: actions/upload-artifact@v4
@@ -106,7 +106,7 @@ jobs:
           chmod +x gradlew
           ./gradlew --no-daemon assembleDebug
           mkdir -p ../dist-android
-          cp app/build/outputs/apk/debug/app-debug.apk ../dist-android/yt2k-android-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk ../dist-android/yt2k.apk
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
@@ -176,7 +176,7 @@ jobs:
       - name: Generate SHA256SUMS.txt
         run: |
           cd dist
-          sha256sum ytm-probe.elf ytm-stream.elf yt2k-android-debug.apk yt2k-sender.exe > SHA256SUMS.txt
+          sha256sum ytm-stream.elf yt2k.apk yt2k-sender.exe > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Publish GitHub Release
@@ -184,7 +184,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" \
-            dist/ytm-probe.elf dist/ytm-stream.elf dist/yt2k-android-debug.apk dist/yt2k-sender.exe dist/SHA256SUMS.txt \
+            dist/ytm-stream.elf dist/yt2k.apk dist/yt2k-sender.exe dist/SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" \
             --title "yt2k $GITHUB_REF_NAME" \
             --generate-notes
