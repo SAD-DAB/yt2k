@@ -67,13 +67,12 @@ PS5 external daemon: ytm-stream.elf
 Download the latest release assets from [Releases](https://github.com/SAD-DAB/yt2k/releases).
 
 ### 1. PS5 (`pldmgr` Standalone)
-1. *(New firmware recommended)* Send `ytm-probe.elf` first to verify background tone playback over a game (auto-exits in 180 s).
-2. Copy `ytm-stream.elf` into Payload Manager (or send via `tools/deploy_elf.py build/ytm-stream.elf`) and launch it.
-3. First run creates `/data/ytm-stream/` files (`0600`):
+1. Copy `ytm-stream.elf` into Payload Manager (or send via `tools/deploy_elf.py build/ytm-stream.elf`) and launch it.
+2. First run creates `/data/ytm-stream/` files (`0600`):
    - `config.json` (ports, latency preset, volume, EQ — no PIN or token)
    - `tls-cert.pem` & `tls-key.pem` (self-signed ECDSA P-256 cert)
    *(Upgrading from an older build? Any leftover `/data/ytm-stream/setup-pin.txt` is automatically deleted on launch.)*
-4. Open `https://<PS5_IP>:9248/` (`<PS5_IP>:9248` redirects `301` to `https://`), accept the one-time self-signed certificate warning, and you land directly on the dashboard.
+3. Open `https://<PS5_IP>:9248/` (`<PS5_IP>:9248` redirects `301` to `https://`), accept the one-time self-signed certificate warning, and you land directly on the dashboard.
 
 ### 2. Portable Windows Tray App (`yt2k-sender.exe`)
 1. Download `yt2k-sender.exe` (single portable file — no Python, pip, or DLLs required; unsigned PyInstaller EXEs may trigger a Windows SmartScreen *"More info -> Run anyway"* prompt).
